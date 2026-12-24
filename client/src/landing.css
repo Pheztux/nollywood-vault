@@ -1,0 +1,39 @@
+.lp{min-height:100vh;background:radial-gradient(circle at 50% 20%,#1d1d1f,#070708 70%)}
+.lp a{text-decoration:none}
+.lp-icons{position:absolute;top:24px;right:4%;display:flex;gap:18px;z-index:6}
+.lp-menu{position:absolute;top:40px;right:0;background:#151518;border:1px solid #2a2a30;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;width:200px;text-align:left}
+.lp-menu button{text-align:left}
+.lp-logo{display:inline-block;font-size:40px;font-weight:900;background:linear-gradient(90deg,#f0443c,#f97316,#eab308);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lp-top,.lp-page{text-align:center;padding:90px 20px 70px;animation:up .8s}
+.lp-top h1{font-weight:400;font-size:clamp(22px,3vw,34px);margin:20px 0 40px}
+.lp-search{display:flex;align-items:center;gap:12px;max-width:770px;margin:0 auto;background:#0d0d0e;border:1px solid #242428;border-radius:12px;padding:10px 18px}
+.lp-search input{flex:1;min-width:0;background:none;border:0}
+.lp-filters{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.lp-filters button{padding:6px 14px;border-radius:20px;background:#222}
+.lp-filters .on{background:#f97316}
+.lp-explore{display:inline-block;margin-top:40px;padding:13px 44px;border-radius:10px;font-weight:700;color:#fff;background:linear-gradient(90deg,#ff5722,#ffb02e);transition:transform .2s}
+.lp-explore:hover{transform:scale(1.06)}
+.lp-about{max-width:1400px;width:84%;margin:0 auto 90px;background:#262626;border-radius:12px;padding:clamp(22px,4vw,56px)}
+.lp-about h2{margin-bottom:28px}
+.lp-about p{color:#bbb;line-height:1.8;margin-bottom:24px}
+.lp-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:18px;padding:0 4% 80px}
+.lp-results img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px}
+.lp-results button{text-align:left;transition:transform .2s}
+.lp-results button:hover{transform:scale(1.04)}
+.lp-page{max-width:1150px;margin:0 auto}
+.lp-page h1{font-size:clamp(30px,5vw,60px);margin:30px 0 16px}
+.lp-page>p{color:#999;margin-bottom:40px}
+.lp-page details{text-align:left;border-bottom:1px solid #252529;padding:24px 0}
+.lp-page summary{cursor:pointer;font-weight:600}
+.lp-page details p{color:#aaa;line-height:1.7;margin-top:14px}
+.lp-footer{padding:70px 3% 30px;background:#141414;text-align:center;font-size:13px;color:#bbb}
+.lp-footer .lp-logo{display:table}
+.lp-links{display:flex;gap:22px;flex-wrap:wrap;padding:18px 0;border-bottom:2px solid #f97316;margin-bottom:22px}
+.lp-footer p{margin-bottom:8px}
+.lp-footer .lp-tag{color:#f97316;font-size:15px}
+.lp-auth{background:#111827;max-width:460px;text-align:center}
+.lp-auth label{display:flex;flex-direction:column;gap:6px;text-align:left}
+.lp-auth input{width:100%;background:#1f2937}
+.lp-pass{display:flex;gap:10px;align-items:center}
+.lp-submit{background:#3b82f6;padding:12px;border-radius:10px;font-weight:700}
+.lp-switch{color:#60a5fa;font-weight:700}

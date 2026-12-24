@@ -2,71 +2,150 @@ const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const pool = require('./db');
+const db = require('./db');
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
-const h = fn => (req, res) => fn(req, res).catch(e => res.status(500).json({ error: e.message }));
-const sql = async (q, p) => (await pool.query(q, p)).rows;
-const sign = u => ({ token: jwt.sign(u, process.env.JWT_SECRET, { expiresIn: '7d' }), user: u });
+const wrap = fn => (req, res) => fn(req, res).catch(e => {
+  console.error(e);
+  res.status(500).json({ error: 'Something went wrong' });
+});
+const isAdmin = email => email.toLowerCase() === (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const session = u => ({
+  token: jwt.sign({ id: u.id }, process.env.JWT_SECRET, { expiresIn: '30d' }),
+  user: { name: u.name, email: u.email, admin: isAdmin(u.email) }
+});
 
-const auth = (req, res, next) => {
-  try { req.user = jwt.verify(req.headers.authorization.split(' ')[1], process.env.JWT_SECRET); next(); }
-  catch { res.status(401).json({ error: 'Please log in on the main site first' }); }
-};
-const admin = async (req, res, next) => {
-  try {
-    const [u] = await sql('SELECT email FROM users WHERE id=$1', [req.user.id]);
-    if (u && u.email === process.env.ADMIN_EMAIL) return next();
-    res.status(403).json({ error: 'Admin only' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-};
+const auth = wrap(async (req, res) => {
+  let id;
+  try { id = jwt.verify((req.headers.authorization || '').split(' ')[1], process.env.JWT_SECRET).id; }
+  catch { return res.status(401).json({ error: 'Please log in again' }); }
+  const { rows } = await db.query('SELECT id,name,email FROM users WHERE id=$1', [id]);
+  if (!rows[0]) return res.status(401).json({ error: 'Please log in again' });
+  req.user = rows[0];
+  req.next();
+});
+const admin = (req, res, next) => isAdmin(req.user.email) ? next() : res.status(403).json({ error: 'Admin only' });
+const guard = (...m) => m.map(f => (req, res, next) => { req.next = next; f(req, res, next); });
 
-app.get('/', (req, res) => res.json({ ok: true, msg: 'Nollywood Vault API is running' }));
+app.get('/', (req, res) => res.send('NollyMovies API running'));
 
-app.get('/api/movies', h(async (req, res) => {
-  const { search = '', genre = 'All' } = req.query;
-  res.json(await sql("SELECT * FROM movies WHERE title ILIKE $1 AND ($2='All' OR genre=$2) ORDER BY id DESC", [`%${search}%`, genre]));
-}));
-app.get('/api/movies/trending', h(async (req, res) => res.json(await sql('SELECT * FROM movies WHERE is_trending=true ORDER BY trending_score DESC, id DESC LIMIT 10'))));
-app.get('/api/movies/:id', h(async (req, res) => res.json((await sql('SELECT * FROM movies WHERE id=$1', [req.params.id]))[0])));
-
-app.post('/api/auth/register', h(async (req, res) => {
-  const { name, email, password } = req.body;
-  const [u] = await sql('INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) ON CONFLICT (email) DO NOTHING RETURNING id,name,email', [name, email, await bcrypt.hash(password, 10)]);
-  u ? res.json(sign(u)) : res.status(400).json({ error: 'Email already registered' });
-}));
-app.post('/api/auth/login', h(async (req, res) => {
-  const [u] = await sql('SELECT * FROM users WHERE email=$1', [req.body.email]);
-  if (!u || !(await bcrypt.compare(req.body.password, u.password_hash))) return res.status(400).json({ error: 'Wrong email or password' });
-  res.json(sign({ id: u.id, name: u.name, email: u.email }));
-}));
-app.get('/api/auth/me', auth, h(async (req, res) => res.json((await sql('SELECT id,name,email FROM users WHERE id=$1', [req.user.id]))[0])));
-
-app.get('/api/watchlist', auth, h(async (req, res) => res.json(await sql('SELECT m.* FROM movies m JOIN watchlist w ON w.movie_id=m.id WHERE w.user_id=$1', [req.user.id]))));
-app.post('/api/watchlist', auth, h(async (req, res) => { await sql('INSERT INTO watchlist(user_id,movie_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [req.user.id, req.body.movieId]); res.json({ ok: true }); }));
-app.delete('/api/watchlist/:id', auth, h(async (req, res) => { await sql('DELETE FROM watchlist WHERE user_id=$1 AND movie_id=$2', [req.user.id, req.params.id]); res.json({ ok: true }); }));
-
-app.get('/api/movies/:id/reviews', h(async (req, res) => res.json(await sql('SELECT r.*,u.name FROM reviews r JOIN users u ON u.id=r.user_id WHERE r.movie_id=$1 ORDER BY r.id DESC', [req.params.id]))));
-app.post('/api/movies/:id/reviews', auth, h(async (req, res) => { await sql('INSERT INTO reviews(user_id,movie_id,rating,comment) VALUES($1,$2,$3,$4)', [req.user.id, req.params.id, req.body.rating, req.body.comment]); res.json({ ok: true }); }));
-
-app.get('/api/admin/youtube', auth, admin, h(async (req, res) => {
-  const params = new URLSearchParams({ part: 'snippet', type: 'video', videoEmbeddable: 'true', videoDuration: 'long', maxResults: '24', q: req.query.q, key: process.env.YOUTUBE_API_KEY });
-  const data = await (await fetch('https://www.googleapis.com/youtube/v3/search?' + params)).json();
-  if (data.error) return res.status(400).json({ error: data.error.message });
-  const clean = t => t.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-  res.json(data.items.map(i => ({ id: i.id.videoId, title: clean(i.snippet.title), channel: i.snippet.channelTitle, year: Number(i.snippet.publishedAt.slice(0, 4)), poster: i.snippet.thumbnails.high.url })));
+app.post('/api/register', wrap(async (req, res) => {
+  const { name, password } = req.body;
+  const email = (req.body.email || '').trim().toLowerCase();
+  if (!name || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) || (password || '').length < 8)
+    return res.status(400).json({ error: 'Enter a name, a valid email and a password of 8+ characters' });
+  const found = await db.query('SELECT 1 FROM users WHERE lower(email)=$1', [email]);
+  if (found.rows[0]) return res.status(400).json({ error: 'Email already registered. Please log in.' });
+  const { rows } = await db.query(
+    'INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING *',
+    [name, email, await bcrypt.hash(password, 10)]);
+  res.json(session(rows[0]));
 }));
 
-app.post('/api/movies', auth, admin, h(async (req, res) => {
-  const b = req.body;
-  const found = await sql('SELECT id FROM movies WHERE video_url=$1', [b.video_url]);
-  if (!found.length) await sql('INSERT INTO movies(title,year,genre,director,cast_text,synopsis,poster,video_url,is_chidi_dike,is_trending,trending_score) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,true,50)',
-    [b.title, b.year, b.genre, b.director || '', b.cast_text || '', b.synopsis || '', b.poster, b.video_url, !!b.isChidiDike]);
+app.post('/api/login', wrap(async (req, res) => {
+  const { rows } = await db.query('SELECT * FROM users WHERE lower(email)=$1',
+    [(req.body.email || '').trim().toLowerCase()]);
+  if (!rows[0] || !(await bcrypt.compare(req.body.password || '', rows[0].password_hash)))
+    return res.status(400).json({ error: 'Wrong email or password' });
+  res.json(session(rows[0]));
+}));
+
+app.get('/api/me', guard(auth), (req, res) =>
+  res.json({ name: req.user.name, email: req.user.email, admin: isAdmin(req.user.email) }));
+
+app.get('/api/movies', wrap(async (req, res) => {
+  res.json((await db.query('SELECT * FROM movies ORDER BY id DESC')).rows);
+}));
+
+app.post('/api/movies/:id/play', wrap(async (req, res) => {
+  await db.query('UPDATE movies SET trending_score=COALESCE(trending_score,0)+1 WHERE id=$1', [req.params.id]);
   res.json({ ok: true });
 }));
-app.delete('/api/movies/:id', auth, admin, h(async (req, res) => { await sql('DELETE FROM movies WHERE id=$1', [req.params.id]); res.json({ ok: true }); }));
 
-app.listen(process.env.PORT || 5000, () => console.log('API running'));
+app.post('/api/movies', guard(auth, admin), wrap(async (req, res) => {
+  let added = 0;
+  for (const m of req.body.movies || []) {
+    const r = await db.query(
+      `INSERT INTO movies(title,year,genre,poster,video_url,synopsis,is_chidi_dike,is_trending,trending_score)
+       SELECT $1::text,$2::int,$3::text,$4::text,$5::text,$6::text,$7::boolean,true,0
+       WHERE NOT EXISTS (SELECT 1 FROM movies WHERE video_url=$5::text)`,
+      [m.title, m.year, m.genre, m.poster, m.video_url, m.synopsis, !!m.is_chidi_dike]);
+    added += r.rowCount;
+  }
+  res.json({ added });
+}));
+
+app.put('/api/movies/:id', guard(auth, admin), wrap(async (req, res) => {
+  const m = req.body;
+  await db.query(
+    'UPDATE movies SET title=$1,genre=$2,year=$3,synopsis=$4,poster=$5,is_chidi_dike=$6 WHERE id=$7',
+    [m.title, m.genre, m.year || null, m.synopsis, m.poster, !!m.is_chidi_dike, req.params.id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/movies/delete', guard(auth, admin), wrap(async (req, res) => {
+  const ids = (req.body.ids || []).map(Number);
+  for (const t of ['watchlist', 'reviews'])
+    await db.query(`DELETE FROM ${t} WHERE movie_id = ANY($1::int[])`, [ids]);
+  await db.query('DELETE FROM movies WHERE id = ANY($1::int[])', [ids]);
+  res.json({ ok: true });
+}));
+
+const clean = s => (s || '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+const youtube = async (path, params) => {
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/${path}?` +
+    new URLSearchParams({ ...params, key: process.env.YOUTUBE_API_KEY }));
+  return r.json();
+};
+
+app.get('/api/admin/youtube', guard(auth, admin), wrap(async (req, res) => {
+  const data = await youtube('search', {
+    part: 'snippet', q: req.query.q || '', type: 'video', videoEmbeddable: 'true',
+    videoDuration: 'long', maxResults: 50, ...(req.query.page && { pageToken: req.query.page })
+  });
+  if (data.error) return res.status(400).json({ error: data.error.message });
+  res.json({
+    next: data.nextPageToken || '',
+    items: data.items.map(v => ({
+      id: v.id.videoId,
+      title: clean(v.snippet.title),
+      channel: v.snippet.channelTitle,
+      year: Number(v.snippet.publishedAt.slice(0, 4)),
+      synopsis: clean(v.snippet.description),
+      poster: (v.snippet.thumbnails.high || v.snippet.thumbnails.default).url
+    }))
+  });
+}));
+
+app.get('/api/movies/:id/comments', wrap(async (req, res) => {
+  const { rows } = await db.query(
+    `SELECT u.name, r.comment FROM reviews r JOIN users u ON u.id=r.user_id
+     WHERE r.movie_id=$1 ORDER BY r.created_at DESC`, [req.params.id]);
+  const m = await db.query('SELECT video_url FROM movies WHERE id=$1', [req.params.id]);
+  const vid = (m.rows[0]?.video_url || '').match(/(?:youtu\.be\/|v=)([\w-]{11})/)?.[1];
+  let yt = [];
+  if (vid && process.env.YOUTUBE_API_KEY) {
+    const data = await youtube('commentThreads', {
+      part: 'snippet', videoId: vid, maxResults: 15, order: 'relevance', textFormat: 'plainText'
+    });
+    yt = (data.items || []).map(c => {
+      const s = c.snippet.topLevelComment.snippet;
+      return { name: s.authorDisplayName, comment: s.textDisplay };
+    });
+  }
+  res.json({ site: rows, youtube: yt });
+}));
+
+app.post('/api/movies/:id/comments', guard(auth), wrap(async (req, res) => {
+  const comment = (req.body.comment || '').trim().slice(0, 500);
+  if (!comment) return res.status(400).json({ error: 'Write something first' });
+  const values = [req.user.id, req.params.id, comment];
+  const u = await db.query('UPDATE reviews SET comment=$3 WHERE user_id=$1 AND movie_id=$2', values);
+  if (!u.rowCount) await db.query('INSERT INTO reviews(user_id,movie_id,rating,comment) VALUES($1,$2,5,$3)', values);
+  res.json({ ok: true });
+}));
+
+app.listen(process.env.PORT || 5000, () => console.log('Server running'));

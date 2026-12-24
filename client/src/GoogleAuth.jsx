@@ -4,30 +4,69 @@ import { call } from './api.js';
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY;
 
-const scripts = new Map();
+let googlePromise;
+let turnstilePromise;
 
-function loadScript(src) {
-  if (scripts.has(src)) return scripts.get(src);
+function loadGoogle() {
+  if (window.google?.accounts?.id) {
+    return Promise.resolve();
+  }
 
-  const promise = new Promise((resolve, reject) => {
+  if (googlePromise) return googlePromise;
+
+  googlePromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
 
-    script.src = src;
+    script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
-    script.defer = true;
+
     script.onload = resolve;
 
     script.onerror = () => {
       script.remove();
-      scripts.delete(src);
-      reject(new Error('Unable to load security services'));
+      googlePromise = null;
+      reject(new Error('Unable to load Google Sign-in'));
     };
 
     document.head.appendChild(script);
   });
 
-  scripts.set(src, promise);
-  return promise;
+  return googlePromise;
+}
+
+function loadTurnstile() {
+  if (window.turnstile?.render) {
+    return Promise.resolve();
+  }
+
+  if (turnstilePromise) return turnstilePromise;
+
+  turnstilePromise = new Promise((resolve, reject) => {
+    window.nollyTurnstileLoaded = () => {
+      resolve();
+    };
+
+    const script = document.createElement('script');
+
+    script.src =
+      'https://challenges.cloudflare.com/turnstile/v0/api.js' +
+      '?onload=nollyTurnstileLoaded&render=explicit';
+
+    script.async = true;
+
+    script.onerror = () => {
+      script.remove();
+      turnstilePromise = null;
+
+      reject(
+        new Error('Unable to load Cloudflare security check')
+      );
+    };
+
+    document.head.appendChild(script);
+  });
+
+  return turnstilePromise;
 }
 
 export default function GoogleAuth({ onClose, onDone }) {
@@ -57,9 +96,10 @@ export default function GoogleAuth({ onClose, onDone }) {
 
   useEffect(() => {
     mounted.current = true;
+    let active = true;
 
     if (!CLIENT_ID || !SITE_KEY) {
-      setError('Google authentication is not configured');
+      setError('Authentication environment variables are missing.');
       setLoading(false);
 
       return () => {
@@ -67,59 +107,47 @@ export default function GoogleAuth({ onClose, onDone }) {
       };
     }
 
-    let active = true;
-
     Promise.all([
-      loadScript('https://accounts.google.com/gsi/client'),
-      loadScript(
-        'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-      )
+      loadGoogle(),
+      loadTurnstile()
     ])
       .then(() => {
-        if (!active) return;
+        if (!active || !captchaBox.current) return;
 
-        window.turnstile.ready(() => {
-          if (!active || !captchaBox.current) return;
+        widget.current = window.turnstile.render(
+          captchaBox.current,
+          {
+            sitekey: SITE_KEY,
+            theme: 'dark',
+            action: 'google_login',
 
-          try {
-            widget.current = window.turnstile.render(
-              captchaBox.current,
-              {
-                sitekey: SITE_KEY,
-                theme: 'dark',
-                action: 'google_login',
+            callback: value => {
+              token.current = value;
+              setReady(true);
+              setError('');
+            },
 
-                callback: value => {
-                  token.current = value;
-                  setReady(true);
-                  setError('');
-                },
+            'expired-callback': () => {
+              token.current = '';
+              setReady(false);
+            },
 
-                'expired-callback': () => {
-                  token.current = '';
-                  setReady(false);
-                },
-
-                'error-callback': () => {
-                  token.current = '';
-                  setReady(false);
-                  setError('Security check failed. Please retry.');
-                }
-              }
-            );
-
-            setLoading(false);
-
-          } catch {
-            setLoading(false);
-            setError('Unable to start the security check');
+            'error-callback': () => {
+              token.current = '';
+              setReady(false);
+              setError(
+                'Security verification failed. Please retry.'
+              );
+            }
           }
-        });
+        );
+
+        setLoading(false);
       })
       .catch(err => {
         if (active) {
-          setLoading(false);
           setError(err.message);
+          setLoading(false);
         }
       });
 
@@ -138,6 +166,7 @@ export default function GoogleAuth({ onClose, onDone }) {
     if (!ready || !googleBox.current) return;
 
     const el = googleBox.current;
+
     el.innerHTML = '';
 
     window.google.accounts.id.initialize({
@@ -149,11 +178,12 @@ export default function GoogleAuth({ onClose, onDone }) {
         if (!mounted.current || busy.current) return;
 
         if (!token.current) {
-          setError('Complete the security check first');
+          setError('Complete the security check first.');
           return;
         }
 
         busy.current = true;
+
         setWorking(true);
         setError('');
 
@@ -170,6 +200,7 @@ export default function GoogleAuth({ onClose, onDone }) {
           if (!mounted.current) return;
 
           localStorage.setItem('token', data.token);
+
           done.current(data.user);
 
         } catch (err) {
@@ -181,7 +212,9 @@ export default function GoogleAuth({ onClose, onDone }) {
         } finally {
           busy.current = false;
 
-          if (mounted.current) setWorking(false);
+          if (mounted.current) {
+            setWorking(false);
+          }
         }
       }
     });
@@ -203,6 +236,7 @@ export default function GoogleAuth({ onClose, onDone }) {
   return (
     <div className="overlay top">
       <div className="modal nm-google-auth">
+
         <button
           className="close"
           aria-label="Close"

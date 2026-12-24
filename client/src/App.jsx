@@ -1,48 +1,83 @@
-
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { call } from './api.js';
 import Player from './Player.jsx';
 import Comments from './Comments.jsx';
+import GoogleAuth from './GoogleAuth.jsx';
 import './browse.css';
 
-const GENRES = ['Action', 'Comedy', 'Drama', 'Thriller', 'Fantasy'];
+const GENRES = [
+  'Action', 'Comedy', 'Drama', 'Thriller', 'Fantasy'
+];
 
-const tidy = t => (t || '').split(/[|(\[]/)[0]
-  .replace(/\b(latest|new|full|nigerian|nollywood|african|movies?|20\d\d)\b/gi, '')
-  .replace(/^[-–:,\s]+|[-–:,\s]+$/g, '')
-  .replace(/\s{2,}/g, ' ').trim() || t;
+const smallWords = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'in',
+  'on', 'at', 'to', 'for', 'by', 'with', 'from'
+]);
 
-const about = m => {
+function tidy(value) {
+  let text = String(value || '')
+    .split(/[|(\[]/)[0]
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (text === text.toUpperCase()) {
+    text = text.toLowerCase()
+      .split(' ')
+      .map((w, i, words) =>
+        i > 0 &&
+        i < words.length - 1 &&
+        smallWords.has(w)
+          ? w
+          : w.charAt(0).toUpperCase() + w.slice(1)
+      )
+      .join(' ');
+  }
+
+  return text || value || 'Untitled movie';
+}
+
+function about(m) {
   if (m.curated_synopsis?.trim()) {
     return m.curated_synopsis.trim();
   }
 
-  const lines = (m.synopsis || '')
+  let text = (m.synopsis || '')
     .replace(/https?:\S+|#\w+/g, '')
     .split(/\n+/)
     .map(x => x.trim())
     .filter(x =>
       x.length > 45 &&
       !/subscribe|copyright|follow us|instagram|facebook|^cast|^starring|^stars|^directed|^produced|^watch more|^latest nollywood/i.test(x)
-    );
-
-  const text = lines.join(' ').replace(/\s+/g, ' ').trim();
+    )
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   if (!text) {
-    return `${tidy(m.title)}${m.genre ? ` is listed in ${m.genre}.` : '.'} A plot synopsis has not yet been provided.`;
+    return 'A plot synopsis has not yet been provided.';
+  }
+
+  if (text === text.toUpperCase()) {
+    text = text.toLowerCase()
+      .replace(
+        /(^|[.!?]\s+)([a-z])/g,
+        (_, a, b) => a + b.toUpperCase()
+      )
+      .replace(/\bi\b/g, 'I')
+      .replace(/\bchidi dike\b/gi, 'Chidi Dike')
+      .replace(/\bnollywood\b/gi, 'Nollywood')
+      .replace(/\bnigeria\b/gi, 'Nigeria');
   }
 
   return text.length > 520
     ? text.slice(0, 520).replace(/\s+\S*$/, '') + '…'
     : text;
-};
+}
 
-const castOf = m => {
-  const curated = Array.isArray(m.cast_members)
-    ? m.cast_members.filter(
-        p => typeof p?.name === 'string' && p.name.trim()
-      )
+function castOf(m) {
+  const people = Array.isArray(m.cast_members)
+    ? m.cast_members.filter(p => p?.name)
     : [];
 
   const found = (m.synopsis || '').match(
@@ -50,8 +85,7 @@ const castOf = m => {
   );
 
   const names = found
-    ? found[1]
-        .split(/,|&|\band\b/)
+    ? found[1].split(/,|&|\band\b/)
         .map(n => n.trim())
         .filter(n => n.length > 2 && n.length < 40)
     : [];
@@ -63,51 +97,76 @@ const castOf = m => {
     names.unshift('Chidi Dike');
   }
 
-  const people = [...curated];
+  const result = [...people];
 
   names.forEach(name => {
-    if (
-      !people.some(
-        p => p.name.toLowerCase() === name.toLowerCase()
-      )
-    ) {
-      people.push({ name });
+    if (!result.some(
+      p => p.name.toLowerCase() === name.toLowerCase()
+    )) {
+      result.push({ name });
     }
   });
 
-  return people.slice(0, 12);
-};
+  return result.slice(0, 12);
+}
 
-const videoId = url =>
-  (url || '').match(
-    /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
-  )?.[1];
+const videoId = url => (url || '').match(
+  /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
+)?.[1];
 
-const savedPosition = m => {
-  try {
-    return Math.max(
-      0,
-      Number(localStorage.getItem('pos:' + m.video_url)) || 0
-    );
-  } catch {
-    return 0;
-  }
-};
+const savedPosition = m =>
+  Math.max(
+    0,
+    Number(localStorage.getItem('pos:' + m.video_url)) || 0
+  );
 
 const timeLabel = n =>
   `${Math.floor(n / 3600)
     ? Math.floor(n / 3600) + 'h '
     : ''}${Math.floor(n % 3600 / 60)}m ${Math.floor(n % 60)}s`;
 
-// ========================================
-// MOVIE ARTWORK
-// ========================================
+// REAL YOUTUBE VIEW COUNTER
+
+function Views({ movie }) {
+  const raw = movie.youtube_views;
+
+  if (raw === null || raw === undefined || raw === '') {
+    return null;
+  }
+
+  const count = Number(raw);
+
+  if (!Number.isFinite(count) || count < 0) return null;
+
+  const formatted = new Intl.NumberFormat('en', {
+    notation: 'compact',
+    maximumFractionDigits: 1
+  }).format(count);
+
+  return (
+    <div
+      className="nm-views"
+      title={`${count.toLocaleString('en')} YouTube views`}
+      aria-label={`${count.toLocaleString('en')} YouTube views`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <path d="M21.6 7.2a2.8 2.8 0 0 0-2-2C17.8 4.7 12 4.7 12 4.7s-5.8 0-7.6.5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 2 12a29 29 0 0 0 .4 4.8 2.8 2.8 0 0 0 2 2c1.8.5 7.6.5 7.6.5s5.8 0 7.6-.5a2.8 2.8 0 0 0 2-2A29 29 0 0 0 22 12a29 29 0 0 0-.4-4.8ZM10 15.5v-7l6 3.5-6 3.5Z"/>
+      </svg>
+
+      {formatted} YouTube views
+    </div>
+  );
+}
+
+// ARTWORK
 
 function Art({ m, wide, className, eager }) {
   const id = videoId(m.video_url);
-
-  const own =
-    m.poster && !/ytimg|img\.youtube/.test(m.poster);
+  const own = m.poster && !/ytimg|img\.youtube/.test(m.poster);
 
   const frames = id
     ? [
@@ -116,15 +175,12 @@ function Art({ m, wide, className, eager }) {
       ]
     : [];
 
-  const sources = [
-    ...new Set(
-      (
-        wide
-          ? [m.backdrop, ...frames, m.poster]
-          : [own && m.poster, ...frames, m.poster]
-      ).filter(Boolean)
-    )
-  ];
+  const sources = [...new Set(
+    (wide
+      ? [m.backdrop, ...frames, m.poster]
+      : [own && m.poster, ...frames, m.poster]
+    ).filter(Boolean)
+  )];
 
   const [attempt, setAttempt] = useState(0);
 
@@ -143,25 +199,15 @@ function Art({ m, wide, className, eager }) {
       }}
     />
   ) : (
-    <div
-      className={`nm-art-fallback ${className || ''}`}
-    />
+    <div className={`nm-art-fallback ${className || ''}`} />
   );
 }
 
-// ========================================
-// MOVIE CARD AND FLOATING HOVER PREVIEW
-// ========================================
+// MOVIE CARDS AND HOVER PREVIEWS
 
 function MovieCard({
-  m,
-  wide,
-  saved,
-  listed,
-  onOpen,
-  onPlay,
-  onToggle,
-  onRemove
+  m, wide, saved, listed,
+  onOpen, onPlay, onToggle, onRemove
 }) {
   const tile = useRef(null);
   const timer = useRef(null);
@@ -171,19 +217,13 @@ function MovieCard({
 
   const close = () => {
     cancel();
-
-    timer.current = setTimeout(
-      () => setPreview(null),
-      160
-    );
+    timer.current = setTimeout(() => setPreview(null), 180);
   };
 
   const show = () => {
-    if (
-      !window.matchMedia(
-        '(hover: hover) and (pointer: fine)'
-      ).matches
-    ) return;
+    if (!window.matchMedia(
+      '(hover: hover) and (pointer: fine)'
+    ).matches) return;
 
     cancel();
 
@@ -192,10 +232,7 @@ function MovieCard({
 
       if (!r) return;
 
-      const w = Math.min(
-        360,
-        window.innerWidth - 24
-      );
+      const w = Math.min(360, window.innerWidth - 24);
 
       const left =
         r.right + w - 16 <= window.innerWidth
@@ -206,10 +243,7 @@ function MovieCard({
         left,
         top: Math.max(
           12,
-          Math.min(
-            r.top - 8,
-            window.innerHeight - 420
-          )
+          Math.min(r.top - 8, window.innerHeight - 420)
         ),
         width: w
       });
@@ -239,6 +273,18 @@ function MovieCard({
     };
   }, []);
 
+  const open = () => {
+    cancel();
+    setPreview(null);
+    onOpen();
+  };
+
+  const play = () => {
+    cancel();
+    setPreview(null);
+    onPlay();
+  };
+
   return (
     <div
       ref={tile}
@@ -249,7 +295,7 @@ function MovieCard({
       <button
         className="nm-card-open"
         aria-label={`Details: ${tidy(m.title)}`}
-        onClick={onOpen}
+        onClick={open}
       >
         <Art m={m} wide={wide} />
 
@@ -258,7 +304,6 @@ function MovieCard({
 
           <span className="nm-card-label">
             <b>{tidy(m.title)}</b>
-
             <small>
               Movie · {m.year || m.genre || 'Nollywood'}
             </small>
@@ -267,11 +312,9 @@ function MovieCard({
       </button>
 
       <button
-        aria-label={
-          listed
-            ? 'Remove from watchlist'
-            : 'Add to watchlist'
-        }
+        aria-label={listed
+          ? 'Remove from watchlist'
+          : 'Add to watchlist'}
         className={'nm-mark' + (listed ? ' on' : '')}
         onClick={onToggle}
       >
@@ -284,10 +327,8 @@ function MovieCard({
           strokeWidth="1.7"
           strokeLinecap="round"
           strokeLinejoin="round"
-          aria-hidden="true"
         >
           <path d="M6 3h12v18l-6-4-6 4z" />
-
           {listed
             ? <path d="m9 10 2 2 4-4" />
             : <path d="M12 7v6m-3-3h6" />}
@@ -317,14 +358,21 @@ function MovieCard({
           onMouseEnter={cancel}
           onMouseLeave={close}
         >
-          <button
+          <div
             className="nm-preview-art"
-            onClick={onOpen}
-            aria-label="Movie details"
+            style={{ position: 'relative' }}
           >
-            <Art m={m} wide />
-            <span>{tidy(m.title)}</span>
-          </button>
+            <button
+              onClick={open}
+              aria-label="Movie details"
+              style={{ width: '100%', height: '100%' }}
+            >
+              <Art m={m} wide />
+              <span>{tidy(m.title)}</span>
+            </button>
+
+            <Views movie={m} />
+          </div>
 
           <div className="nm-preview-body">
             <small>
@@ -333,14 +381,10 @@ function MovieCard({
             </small>
 
             <h3>{tidy(m.title)}</h3>
-
             <p>{about(m)}</p>
 
             <div className="nm-btns">
-              <button
-                className="nm-btn white"
-                onClick={onPlay}
-              >
+              <button className="nm-btn white" onClick={play}>
                 ▷ Watch Now
               </button>
 
@@ -360,9 +404,7 @@ function MovieCard({
   );
 }
 
-// ========================================
-// REAL CAST PHOTOGRAPHS
-// ========================================
+// CAST
 
 function Person({ person }) {
   const [failed, setFailed] = useState(false);
@@ -379,26 +421,20 @@ function Person({ person }) {
       )}
 
       <div>
-        <b>{person.name}</b>
-
-        {person.role && (
-          <small>{person.role}</small>
-        )}
+        <b>{tidy(person.name)}</b>
+        {person.role && <small>{person.role}</small>}
       </div>
     </div>
   );
 }
 
-// ========================================
-// AUTOMATIC HORIZONTAL MOVIE SCROLLER
-// ========================================
+// AUTOMATIC HORIZONTAL SCROLL
 
 function Scroller({ items, render }) {
   const ref = useRef(null);
   const paused = useRef(false);
   const pos = useRef(0);
-
-  const loop = items.length > 6;
+  const loop = items.length > 9;
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -431,42 +467,30 @@ function Scroller({ items, render }) {
     return () => clearInterval(t);
   }, [loop]);
 
-  const stop = () => (paused.current = true);
-  const go = () => (paused.current = false);
-
   return (
     <div
       className="nm-track"
       ref={ref}
-      onMouseEnter={stop}
-      onMouseLeave={go}
-      onTouchStart={stop}
-      onTouchEnd={go}
+      onMouseEnter={() => paused.current = true}
+      onMouseLeave={() => paused.current = false}
+      onTouchStart={() => paused.current = true}
+      onTouchEnd={() => paused.current = false}
     >
-      {(loop ? [...items, ...items] : items).map(
-        (m, i) => render(m, `${m.id}-${i}`)
-      )}
+      {(loop ? [...items, ...items] : items)
+        .map((m, i) => render(m, `${m.id}-${i}`))}
     </div>
   );
 }
 
 const readId = () =>
-  Number(
-    new URLSearchParams(
-      window.location.search
-    ).get('movie')
-  ) || null;
-
-// ========================================
-// MAIN APPLICATION
-// ========================================
+  Number(new URLSearchParams(location.search).get('movie')) || null;
 
 export default function App() {
   const [movies, setMovies] = useState(null);
   const [metadata, setMetadata] = useState({});
   const [channel, setChannel] = useState('');
   const [collection, setCollection] = useState('');
-  const [, setProgressVersion] = useState(0);
+  const [, refreshProgress] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [user, setUser] = useState(null);
   const [id, setId] = useState(readId);
@@ -477,33 +501,17 @@ export default function App() {
   const [filters, setFilters] = useState(false);
   const [menu, setMenu] = useState(false);
   const [solid, setSolid] = useState(false);
+  const [signIn, setSignIn] = useState(false);
+  const [note, setNote] = useState('');
 
   const [list, setList] = useState(() => {
     try {
-      const value = JSON.parse(
-        localStorage.getItem('mylist') || '[]'
-      );
-
-      return Array.isArray(value) ? value : [];
+      const v = JSON.parse(localStorage.getItem('mylist') || '[]');
+      return Array.isArray(v) ? v : [];
     } catch {
       return [];
     }
   });
-
-  const [note, setNote] = useState('');
-  const [mode, setMode] = useState(null);
-
-  const [form, setForm] = useState({
-    name: '',
-    email: '',
-    password: ''
-  });
-
-  const [error, setError] = useState('');
-
-  // ========================================
-  // LOAD MOVIES AND CHANNEL METADATA
-  // ========================================
 
   useEffect(() => {
     call('/movies')
@@ -536,13 +544,12 @@ export default function App() {
       }
     }, 6000);
 
-    const onScroll = () =>
-      setSolid(window.scrollY > 40);
+    const onScroll = () => setSolid(window.scrollY > 40);
 
     const onBack = () => {
       setId(readId());
       setPlaying(false);
-      setProgressVersion(v => v + 1);
+      refreshProgress(v => v + 1);
     };
 
     window.addEventListener('scroll', onScroll);
@@ -560,78 +567,42 @@ export default function App() {
     ...(metadata[m.id] || {})
   }));
 
-  // ========================================
-  // GENUINE NOLLYWOOD CHANNEL ICONS
-  // ========================================
-
-  const channels = [
-    ...new Map(
-      all
-        .filter(m => m.channel_id && m.channel_icon)
-        .map(m => [
-          m.channel_id,
-          {
-            id: m.channel_id,
-            name: m.channel_name,
-            icon: m.channel_icon
-          }
-        ])
-    ).values()
-  ]
-    .sort(
-      (a, b) =>
-        all.filter(m => m.channel_id === b.id).length -
-        all.filter(m => m.channel_id === a.id).length
+  const channels = [...new Map(
+    all
+      .filter(m => m.channel_id && m.channel_icon)
+      .map(m => [
+        m.channel_id,
+        {
+          id: m.channel_id,
+          name: m.channel_name,
+          icon: m.channel_icon
+        }
+      ])
+  ).values()]
+    .sort((a, b) =>
+      all.filter(m => m.channel_id === b.id).length -
+      all.filter(m => m.channel_id === a.id).length
     )
     .slice(0, 12);
 
-  // Reuse verified actor photos across the catalogue.
-
   const actorPhotos = new Map();
 
-  all.forEach(m =>
-    castOf(m).forEach(p => {
-      if (
-        p.image &&
-        !actorPhotos.has(p.name.toLowerCase())
-      ) {
-        actorPhotos.set(
-          p.name.toLowerCase(),
-          p.image
-        );
-      }
-    })
-  );
+  all.forEach(m => castOf(m).forEach(p => {
+    if (p.image && !actorPhotos.has(p.name.toLowerCase())) {
+      actorPhotos.set(p.name.toLowerCase(), p.image);
+    }
+  }));
 
-  const castWithPhotos = m =>
-    castOf(m).map(p => ({
-      ...p,
-      image:
-        p.image ||
-        actorPhotos.get(p.name.toLowerCase())
-    }));
+  const castWithPhotos = m => castOf(m).map(p => ({
+    ...p,
+    image: p.image || actorPhotos.get(p.name.toLowerCase())
+  }));
 
-  // ========================================
-  // CONTINUE WATCHING
-  // ========================================
+  const resume = all.filter(m => savedPosition(m) > 5);
+  const current = all.find(m => Number(m.id) === id);
 
-  const resume = all.filter(
-    m => savedPosition(m) > 5
-  );
-
-  const closePlayer = () => {
-    setPlaying(false);
-    setProgressVersion(v => v + 1);
-  };
-
-  const current = all.find(
-    m => Number(m.id) === id
-  );
-
-  const popular = [...all].sort(
-    (a, b) =>
-      (b.trending_score || 0) -
-      (a.trending_score || 0)
+  const popular = [...all].sort((a, b) =>
+    (b.trending_score || 0) - (a.trending_score || 0)
   );
 
   const featured = [
@@ -639,22 +610,15 @@ export default function App() {
     ...all.filter(m => !m.is_chidi_dike)
   ].slice(0, 8);
 
-  const hero =
-    featured[slide % (featured.length || 1)];
-
-  // ========================================
-  // NAVIGATION AND PLAYBACK
-  // ========================================
+  const hero = featured[slide % (featured.length || 1)];
 
   const play = m => {
     setPlaying(true);
-
-    call(`/movies/${m.id}/play`, 'POST')
-      .catch(() => {});
+    call(`/movies/${m.id}/play`, 'POST').catch(() => {});
   };
 
   const go = (m, autoplay) => {
-    window.history.pushState(
+    history.pushState(
       {},
       '',
       m ? `/?browse&movie=${m.id}` : '/?browse'
@@ -664,7 +628,6 @@ export default function App() {
     setPlaying(false);
     setNote('');
     setMenu(false);
-
     window.scrollTo(0, 0);
 
     if (m && autoplay) play(m);
@@ -679,10 +642,6 @@ export default function App() {
     go(null);
   };
 
-  // ========================================
-  // WATCHLIST
-  // ========================================
-
   const toggle = (e, m) => {
     e.stopPropagation();
 
@@ -691,23 +650,15 @@ export default function App() {
       : [...list, m.id];
 
     setList(next);
-
-    localStorage.setItem(
-      'mylist',
-      JSON.stringify(next)
-    );
+    localStorage.setItem('mylist', JSON.stringify(next));
   };
 
   const share = async m => {
-    const url =
-      `${window.location.origin}/?browse&movie=${m.id}`;
+    const url = `${location.origin}/?browse&movie=${m.id}`;
 
     try {
       if (navigator.share) {
-        await navigator.share({
-          title: tidy(m.title),
-          url
-        });
+        await navigator.share({ title: tidy(m.title), url });
       } else {
         await navigator.clipboard.writeText(url);
         setNote('Link copied');
@@ -717,56 +668,13 @@ export default function App() {
     }
   };
 
-  // ========================================
-  // EXISTING AUTHENTICATION
-  // ========================================
-
   const logout = () => {
     localStorage.removeItem('token');
     setUser(null);
     setMenu(false);
   };
 
-  const submit = async e => {
-    e.preventDefault();
-    setError('');
-
-    try {
-      const data = await call(
-        mode === 'register' ? '/register' : '/login',
-        'POST',
-        form
-      );
-
-      localStorage.setItem('token', data.token);
-
-      setUser(data.user);
-      setMode(null);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const field = key => ({
-    value: form[key],
-    required: true,
-    onChange: e =>
-      setForm({
-        ...form,
-        [key]: e.target.value
-      })
-  });
-
-  // ========================================
-  // MOVIE COLLECTIONS
-  // ========================================
-
-  const card = (
-    m,
-    key,
-    wide = false,
-    continuing = false
-  ) => (
+  const card = (m, key, wide = false, continuing = false) => (
     <MovieCard
       key={key || m.id}
       m={m}
@@ -777,51 +685,23 @@ export default function App() {
       onPlay={() => go(m, true)}
       onToggle={e => toggle(e, m)}
       onRemove={() => {
-        localStorage.removeItem(
-          'pos:' + m.video_url
-        );
-
-        setProgressVersion(v => v + 1);
+        localStorage.removeItem('pos:' + m.video_url);
+        refreshProgress(v => v + 1);
       }}
     />
   );
 
   const rows = [
-    [
-      'Continue Watching',
-      resume,
-      '#43d6a1'
-    ],
-    [
-      'Chidi Dike Movies',
-      all.filter(m => m.is_chidi_dike),
-      '#ff8c39'
-    ],
-    [
-      'Trending Movies',
-      popular.slice(0, 20),
-      '#5b9dff'
-    ],
-    [
-      'Just Added',
-      all.slice(0, 20),
-      '#c083ff'
-    ],
-    [
-      'My Watchlist',
-      all.filter(m => list.includes(m.id)),
-      '#43d6a1'
-    ],
+    ['Continue Watching', resume, '#43d6a1'],
+    ['Chidi Dike Movies', all.filter(m => m.is_chidi_dike), '#ff8c39'],
+    ['Trending Movies', popular.slice(0, 20), '#5b9dff'],
+    ['Just Added', all.slice(0, 20), '#c083ff'],
+    ['My Watchlist', all.filter(m => list.includes(m.id)), '#43d6a1'],
 
     ...channels.map((c, i) => [
       `${c.name} Movies`,
       all.filter(m => m.channel_id === c.id),
-      [
-        '#ed6262',
-        '#f7ae42',
-        '#42c6d9',
-        '#c083ff'
-      ][i % 4]
+      ['#ed6262', '#f7ae42', '#42c6d9', '#c083ff'][i % 4]
     ]),
 
     ...GENRES.map(g => [
@@ -832,10 +712,7 @@ export default function App() {
   ];
 
   const searching =
-    query ||
-    genre !== 'All' ||
-    channel ||
-    collection;
+    query || genre !== 'All' || channel || collection;
 
   const results = (
     collection
@@ -846,80 +723,44 @@ export default function App() {
       m.title,
       m.channel_name,
       ...castOf(m).map(p => p.name)
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.toLowerCase()) &&
+    ].join(' ').toLowerCase().includes(query.toLowerCase()) &&
     (genre === 'All' || m.genre === genre) &&
     (!channel || m.channel_id === channel)
   );
 
-  // ========================================
-  // RELATED MOVIE RECOMMENDATIONS
-  // ========================================
-
   const score = m =>
     (m.genre && m.genre === current.genre ? 3 : 0) +
-    (
-      m.channel_id &&
-      m.channel_id === current.channel_id
-        ? 4
-        : 0
-    ) +
-    (
-      m.is_chidi_dike &&
-      current.is_chidi_dike
-        ? 4
-        : 0
-    ) +
+    (m.channel_id && m.channel_id === current.channel_id ? 4 : 0) +
+    (m.is_chidi_dike && current.is_chidi_dike ? 4 : 0) +
     castOf(m).filter(p =>
-      castOf(current).some(
-        c =>
-          c.name.toLowerCase() ===
-          p.name.toLowerCase()
+      castOf(current).some(c =>
+        c.name.toLowerCase() === p.name.toLowerCase()
       )
     ).length * 5;
 
   const related = current
-    ? popular
-        .filter(m => m.id !== current.id)
+    ? popular.filter(m => m.id !== current.id)
         .sort((a, b) => score(b) - score(a))
-        .slice(0, 12)
+        .slice(0, 18)
     : [];
-
-  // ========================================
-  // WEBSITE INTERFACE
-  // ========================================
 
   return (
     <div className="nm">
 
-      {/* NAVIGATION BAR */}
-
       <div className={'nm-top' + (solid ? ' solid' : '')}>
-
         {current ? (
-          <button
-            className="nm-arrow"
-            aria-label="Back"
-            onClick={home}
-          >
+          <button className="nm-arrow" onClick={home}>
             ←
           </button>
         ) : (
-          <button
-            className="nm-logo"
-            onClick={home}
-          >
+          <button className="nm-logo" onClick={home}>
             NOLLYMOVIES
           </button>
         )}
 
         {!current && (
           <div className="nm-search">
-            <button
-              onClick={() => setFilters(!filters)}
-            >
+            <button onClick={() => setFilters(!filters)}>
               ▽ Filter
             </button>
 
@@ -942,32 +783,41 @@ export default function App() {
           <button
             aria-label="Account"
             onClick={() =>
-              user
-                ? setMenu(!menu)
-                : setMode('login')
+              user ? setMenu(!menu) : setSignIn(true)
             }
           >
-            👤
+            <svg
+              width="25"
+              height="25"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            >
+              <circle cx="12" cy="7" r="4" />
+              <path d="M4 22v-3a8 8 0 0 1 16 0v3" />
+            </svg>
           </button>
 
           {menu && (
             <div className="nm-menu">
               {user && <b>Hi, {user.name}</b>}
 
-              <button onClick={home}>
-                Movies
-              </button>
-
+              <button onClick={home}>Movies</button>
               <a href="/">Welcome page</a>
               <a href="/?page=faq">FAQs</a>
 
-              {user?.admin && (
-                <a href="/?admin">Admin</a>
-              )}
+              {user?.admin && <a href="/?admin">Admin</a>}
 
-              {user && (
-                <button onClick={logout}>
-                  Logout
+              {user ? (
+                <button onClick={logout}>Logout</button>
+              ) : (
+                <button onClick={() => {
+                  setMenu(false);
+                  setSignIn(true);
+                }}>
+                  Continue with Google
                 </button>
               )}
             </div>
@@ -975,46 +825,29 @@ export default function App() {
         </div>
       </div>
 
-      {/* LOADING STATES */}
-
       {!movies && (
         <div className="loading">
           Loading movies… first visit can take a minute.
         </div>
       )}
 
-      {movies && id && !current && !loadError && (
-        <p
-          className="empty-msg"
-          style={{ paddingTop: 90 }}
-        >
-          Movie not found.{' '}
-
-          <button onClick={home}>
-            Return to catalogue
-          </button>
-        </p>
-      )}
-
       {loadError && (
         <p className="loading">
-          Unable to load movies. Please refresh.
-          {' '}{loadError}
+          Unable to load movies. Please refresh. {loadError}
         </p>
       )}
 
-      {/* INDIVIDUAL MOVIE DETAILS PAGE */}
+      {movies && id && !current && !loadError && (
+        <p className="empty-msg" style={{ paddingTop: 90 }}>
+          Movie not found.{' '}
+          <button onClick={home}>Return to catalogue</button>
+        </p>
+      )}
 
       {current ? (
         <div key={current.id}>
-
           <div className="nm-detail">
-            <Art
-              m={current}
-              wide
-              className="nm-back"
-            />
-
+            <Art m={current} wide className="nm-back" />
             <div className="nm-shade" />
 
             <div className="nm-detail-poster">
@@ -1024,26 +857,21 @@ export default function App() {
             <div className="nm-text">
               <h1>{tidy(current.title)}</h1>
 
-              <div className="nm-meta">
+              <div className="nm-meta" style={{ alignItems: 'center' }}>
                 <span>Movie</span>
                 <span>{current.year}</span>
+                <Views movie={current} />
+              </div>
 
+              <div className="nm-tags">
+                {current.genre && <span>{current.genre}</span>}
+                {current.is_chidi_dike && <span>Chidi Dike</span>}
                 {current.channel_name && (
                   <span>{current.channel_name}</span>
                 )}
               </div>
 
-              <div className="nm-tags">
-                <span>{current.genre}</span>
-
-                {current.is_chidi_dike && (
-                  <span>Chidi Dike</span>
-                )}
-              </div>
-
-              <p className="nm-desc">
-                {about(current)}
-              </p>
+              <p className="nm-desc">{about(current)}</p>
 
               <div className="nm-btns">
                 <button
@@ -1074,34 +902,25 @@ export default function App() {
             </div>
           </div>
 
-          {/* CAST SECTION */}
-
           {castOf(current).length > 0 && (
             <div className="nm-block">
               <h2>Cast</h2>
 
               <div className="nm-cast">
                 {castWithPhotos(current).map(p => (
-                  <Person
-                    key={p.name}
-                    person={p}
-                  />
+                  <Person key={p.name} person={p} />
                 ))}
               </div>
             </div>
           )}
 
-          {/* COMMENTS */}
-
           <div className="nm-block">
             <Comments
               movieId={current.id}
               user={user}
-              onSignIn={() => setMode('login')}
+              onSignIn={() => setSignIn(true)}
             />
           </div>
-
-          {/* RELATED MOVIES */}
 
           <div className="nm-section">
             <h2>You may also like</h2>
@@ -1113,15 +932,10 @@ export default function App() {
         </div>
 
       ) : searching || filters ? (
-
-        /* SEARCH AND COLLECTION RESULTS */
-
         <>
           <div className="nm-chips">
             {(collection || channel) && (
-              <button onClick={home}>
-                ← All movies
-              </button>
+              <button onClick={home}>← All movies</button>
             )}
 
             {['All', ...GENRES].map(g => (
@@ -1138,42 +952,24 @@ export default function App() {
           <h2 className="nm-results-title">
             {collection ||
               channels.find(c => c.id === channel)?.name ||
-              (
-                query
-                  ? `Results for “${query}”`
-                  : 'Browse movies'
-              )}
+              (query ? `Results for “${query}”` : 'Browse movies')}
           </h2>
 
           <div className="nm-grid">
             {results.map(m =>
-              card(
-                m,
-                null,
-                false,
-                collection === 'Continue Watching'
-              )
+              card(m, null, false, collection === 'Continue Watching')
             )}
           </div>
 
           {movies && !results.length && (
-            <p className="empty-msg">
-              No movies found.
-            </p>
+            <p className="empty-msg">No movies found.</p>
           )}
         </>
 
       ) : (
-
-        /* MAIN CINEMATIC HOMEPAGE */
-
         <>
-
-          {/* FULL SCREEN HERO BANNER */}
-
           {hero && (
             <div className="nm-hero">
-
               <Art
                 key={hero.id}
                 m={hero}
@@ -1184,21 +980,20 @@ export default function App() {
 
               <div className="nm-shade" />
 
-              <div
-                className="nm-text"
-                key={'t' + hero.id}
-              >
+              <div className="nm-text" key={'t' + hero.id}>
                 <h1>{tidy(hero.title)}</h1>
 
-                <div className="nm-meta">
+                <div
+                  className="nm-meta"
+                  style={{ alignItems: 'center' }}
+                >
                   <span>Movie</span>
                   <span>{hero.genre}</span>
                   <span>{hero.year}</span>
+                  <Views movie={hero} />
                 </div>
 
-                <p className="nm-desc">
-                  {about(hero)}
-                </p>
+                <p className="nm-desc">{about(hero)}</p>
 
                 <div className="nm-btns">
                   <button
@@ -1219,24 +1014,17 @@ export default function App() {
             </div>
           )}
 
-          {/* FEATURED MOVIE THUMBNAILS */}
-
           {featured.length > 0 && (
             <div className="nm-featured">
               <Scroller
                 items={featured}
-                render={(m, key) =>
-                  card(m, key, true)
-                }
+                render={(m, key) => card(m, key, true)}
               />
             </div>
           )}
 
-          {/* REAL NOLLYWOOD CHANNEL ICONS */}
-
           {channels.length > 0 && (
             <section className="nm-section nm-channels">
-
               <h2 style={{ '--accent': '#36c6dc' }}>
                 Top Nollywood Channels
               </h2>
@@ -1268,25 +1056,16 @@ export default function App() {
             </section>
           )}
 
-          {/* MOVIE CATEGORY ROWS */}
-
           {rows.map(([title, items, color]) =>
             items.length > 0 && (
-              <section
-                className="nm-section"
-                key={title}
-              >
+              <section className="nm-section" key={title}>
                 <div className="nm-row-heading">
-                  <h2 style={{ '--accent': color }}>
-                    {title}
-                  </h2>
+                  <h2 style={{ '--accent': color }}>{title}</h2>
 
-                  <button
-                    onClick={() => {
-                      setCollection(title);
-                      window.scrollTo(0, 0);
-                    }}
-                  >
+                  <button onClick={() => {
+                    setCollection(title);
+                    window.scrollTo(0, 0);
+                  }}>
                     View All
                   </button>
                 </div>
@@ -1294,12 +1073,7 @@ export default function App() {
                 <Scroller
                   items={items}
                   render={(m, key) =>
-                    card(
-                      m,
-                      key,
-                      false,
-                      title === 'Continue Watching'
-                    )
+                    card(m, key, false, title === 'Continue Watching')
                   }
                 />
               </section>
@@ -1308,49 +1082,33 @@ export default function App() {
         </>
       )}
 
-      {/* FOOTER */}
-
       <div className="nm-foot">
-        <button
-          className="nm-logo"
-          onClick={home}
-        >
+        <button className="nm-logo" onClick={home}>
           NOLLYMOVIES
         </button>
 
         <div>
-          <a href="/?page=terms">
-            Terms of Service
-          </a>
-
-          <a href="/?page=policy">
-            Privacy Policy
-          </a>
-
-          <a href="/?page=faq">
-            FAQs
-          </a>
-
-          <a href="/?page=contact">
-            Contact
-          </a>
+          <a href="/?page=terms">Terms of Service</a>
+          <a href="/?page=policy">Privacy Policy</a>
+          <a href="/?page=faq">FAQs</a>
+          <a href="/?page=contact">Contact</a>
         </div>
 
         <p>
-          This site does not store video files on its
-          server. Videos are linked from third-party
-          services.
+          This site does not store video files on its server.
+          Videos are linked from third-party services.
         </p>
       </div>
-
-      {/* VIDEO PLAYER */}
 
       {playing && current && (
         <div className="overlay">
           <div className="modal wide">
             <button
               className="close"
-              onClick={closePlayer}
+              onClick={() => {
+                setPlaying(false);
+                refreshProgress(v => v + 1);
+              }}
             >
               ✕
             </button>
@@ -1358,81 +1116,20 @@ export default function App() {
             <Player
               url={current.video_url}
               loggedIn={!!user}
-              onSignup={() => setMode('register')}
+              onSignup={() => setSignIn(true)}
             />
           </div>
         </div>
       )}
 
-      {/* SIGN IN AND REGISTRATION */}
-
-      {mode && (
-        <div className="overlay top">
-          <form
-            className="modal auth"
-            onSubmit={submit}
-          >
-            <button
-              type="button"
-              className="close"
-              onClick={() => setMode(null)}
-            >
-              ✕
-            </button>
-
-            <h2>
-              {mode === 'register'
-                ? 'Create account'
-                : 'Welcome back'}
-            </h2>
-
-            {mode === 'register' && (
-              <input
-                placeholder="Name"
-                {...field('name')}
-              />
-            )}
-
-            <input
-              type="email"
-              placeholder="Email"
-              {...field('email')}
-            />
-
-            <input
-              type="password"
-              placeholder="Password"
-              minLength={mode === 'register' ? 8 : 1}
-              {...field('password')}
-            />
-
-            {error && (
-              <p className="error">{error}</p>
-            )}
-
-            <button className="btn primary">
-              {mode === 'register'
-                ? 'Sign Up'
-                : 'Sign In'}
-            </button>
-
-            <button
-              type="button"
-              className="link"
-              onClick={() =>
-                setMode(
-                  mode === 'register'
-                    ? 'login'
-                    : 'register'
-                )
-              }
-            >
-              {mode === 'register'
-                ? 'I already have an account'
-                : 'Create a new account'}
-            </button>
-          </form>
-        </div>
+      {signIn && (
+        <GoogleAuth
+          onClose={() => setSignIn(false)}
+          onDone={u => {
+            setUser(u);
+            setSignIn(false);
+          }}
+        />
       )}
     </div>
   );

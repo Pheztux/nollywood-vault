@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import Admin from './Admin.jsx';
+import Landing from './Landing.jsx';
 import './style.css';
 
 class Catch extends React.Component {
@@ -14,6 +15,7 @@ class Catch extends React.Component {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <Catch>{window.location.search.includes('admin') ? <Admin /> : <App />}</Catch>
-);
+const params = new URLSearchParams(window.location.search);
+const Screen = params.has('admin') ? Admin : params.has('browse') ? App : Landing;
+
+ReactDOM.createRoot(document.getElementById('root')).render(<Catch><Screen /></Catch>);

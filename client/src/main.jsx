@@ -1,7 +1,13 @@
-import ReactDOM from 'react-dom/client';
-import App from './App.jsx';
-import Admin from './Admin.jsx';
-import './style.css';
+export const API = import.meta.env.VITE_API_URL;
 
-const Page = window.location.search.includes('admin') ? Admin : App;
-ReactDOM.createRoot(document.getElementById('root')).render(<Page />);
+export const headers = () => {
+  const token = localStorage.getItem('token');
+  return { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) };
+};
+
+export async function call(path, method = 'GET', body) {
+  const r = await fetch(API + path, { method, headers: headers(), body: body && JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}

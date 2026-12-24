@@ -2,53 +2,71 @@ import { useEffect, useRef, useState } from 'react';
 import { call } from './api.js';
 import Player from './Player.jsx';
 import Comments from './Comments.jsx';
+import './browse.css';
 
 const GENRES = ['Action', 'Comedy', 'Drama', 'Thriller', 'Fantasy'];
-const COLORS = ['#ff7a1a', '#3b9dff', '#b46bff', '#2fd47a', '#f5c518', '#ff4d6d'];
 
-function Row({ title, list, color, onPick }) {
+const tidy = t => (t || '').split(/[|(\[]/)[0]
+  .replace(/\b(latest|new|full|nigerian|nollywood|african|movies?|20\d\d)\b/gi, '')
+  .replace(/^[-–:,\s]+|[-–:,\s]+$/g, '').replace(/\s{2,}/g, ' ').trim() || t;
+const about = m => (m.synopsis || '').replace(/https?:\S+|#\w+/g, '').trim();
+const castOf = m => {
+  const found = (m.synopsis || '').match(/(?:cast|starring|stars)\s*:\s*([^\n.#]+)/i);
+  const names = found ? found[1].split(/,|&|\band\b/).map(n => n.trim()).filter(n => n.length > 2 && n.length < 40) : [];
+  if (m.is_chidi_dike && !names.some(n => /chidi dike/i.test(n))) names.unshift('Chidi Dike');
+  return names.slice(0, 8);
+};
+
+function Art({ m, wide, className }) {
+  const id = m.video_url?.match(/(?:youtu\.be\/|v=)([\w-]{11})/)?.[1];
+  const own = m.poster && !/ytimg|img\.youtube/.test(m.poster);
+  const [small, setSmall] = useState(false);
+  const frame = id && `https://i.ytimg.com/vi/${id}/${small ? 'mqdefault' : 'maxresdefault'}.jpg`;
+  const src = (wide ? frame || m.poster : own ? m.poster : frame || m.poster);
+  return <img className={className} src={src} alt="" loading="lazy"
+    onError={() => setSmall(true)} onLoad={e => e.target.naturalWidth <= 120 && setSmall(true)} />;
+}
+
+function Scroller({ items, render }) {
   const ref = useRef(null);
   const paused = useRef(false);
-  const move = dir => {
-    const el = ref.current;
-    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 5;
-    if (dir > 0 && end) el.scrollTo({ left: 0, behavior: 'smooth' });
-    else el.scrollBy({ left: dir * 280, behavior: 'smooth' });
-  };
+  const pos = useRef(0);
+  const loop = items.length > 6;
   useEffect(() => {
-    const t = setInterval(() => !paused.current && ref.current && move(1), 3500);
+    const t = setInterval(() => {
+      const el = ref.current;
+      if (!el || !loop) return;
+      if (paused.current) { pos.current = el.scrollLeft; return; }
+      pos.current += 0.6;
+      if (pos.current >= el.scrollWidth / 2) pos.current -= el.scrollWidth / 2;
+      el.scrollLeft = pos.current;
+    }, 30);
     return () => clearInterval(t);
-  }, [list.length]);
-  if (!list.length) return null;
+  }, [loop]);
+  const stop = () => (paused.current = true);
+  const go = () => (paused.current = false);
   return (
-    <section className="row">
-      <div className="row-head">
-        <h2 style={{ color }}>{title}</h2>
-        <div><button onClick={() => move(-1)}>←</button><button onClick={() => move(1)}>→</button></div>
-      </div>
-      <div className="track" ref={ref}
-        onMouseEnter={() => (paused.current = true)} onMouseLeave={() => (paused.current = false)}>
-        {list.map(m => <Card key={m.id} m={m} onPick={onPick} />)}
-      </div>
-    </section>
+    <div className="nm-track" ref={ref} onMouseEnter={stop} onMouseLeave={go} onTouchStart={stop} onTouchEnd={go}>
+      {(loop ? [...items, ...items] : items).map((m, i) => render(m, `${m.id}-${i}`))}
+    </div>
   );
 }
 
-const Card = ({ m, onPick }) => (
-  <div className="card" onClick={() => onPick(m)}>
-    <img src={m.poster} alt={m.title} loading="lazy" />
-    <span className="play">▶</span>
-    <p>{m.title}</p>
-  </div>
-);
+const readId = () => Number(new URLSearchParams(window.location.search).get('movie')) || null;
 
 export default function App() {
   const [movies, setMovies] = useState(null);
   const [user, setUser] = useState(null);
-  const [current, setCurrent] = useState(null);
+  const [id, setId] = useState(readId);
+  const [playing, setPlaying] = useState(false);
   const [slide, setSlide] = useState(0);
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState('All');
+  const [filters, setFilters] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [solid, setSolid] = useState(false);
+  const [list, setList] = useState(() => JSON.parse(localStorage.getItem('mylist') || '[]'));
+  const [note, setNote] = useState('');
   const [mode, setMode] = useState(null);
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
@@ -56,20 +74,46 @@ export default function App() {
   useEffect(() => {
     call('/movies').then(setMovies).catch(() => setMovies([]));
     if (localStorage.getItem('token')) call('/me').then(setUser).catch(() => localStorage.removeItem('token'));
-    const t = setInterval(() => setSlide(s => s + 1), 6000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setSlide(s => s + 1), 6000);
+    const onScroll = () => setSolid(window.scrollY > 40);
+    const onBack = () => { setId(readId()); setPlaying(false); };
+    window.addEventListener('scroll', onScroll);
+    window.addEventListener('popstate', onBack);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('popstate', onBack);
+    };
   }, []);
 
   const all = movies || [];
-  const featured = all.slice(0, 6);
+  const current = all.find(m => m.id === id);
+  const popular = [...all].sort((a, b) => (b.trending_score || 0) - (a.trending_score || 0));
+  const featured = [...all.filter(m => m.is_chidi_dike), ...all.filter(m => !m.is_chidi_dike)].slice(0, 8);
   const hero = featured[slide % (featured.length || 1)];
 
-  const open = m => {
-    setCurrent(m);
-    call(`/movies/${m.id}/play`, 'POST').catch(() => {});
+  const play = m => { setPlaying(true); call(`/movies/${m.id}/play`, 'POST').catch(() => {}); };
+  const go = (m, autoplay) => {
+    window.history.pushState({}, '', m ? `/?browse&movie=${m.id}` : '/?browse');
+    setId(m ? m.id : null); setPlaying(false); setNote(''); setMenu(false);
+    window.scrollTo(0, 0);
+    if (m && autoplay) play(m);
   };
-  const home = () => { setCurrent(null); setQuery(''); setGenre('All'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-
+  const home = () => { setQuery(''); setGenre('All'); go(null); };
+  const toggle = (e, m) => {
+    e.stopPropagation();
+    const next = list.includes(m.id) ? list.filter(x => x !== m.id) : [...list, m.id];
+    setList(next);
+    localStorage.setItem('mylist', JSON.stringify(next));
+  };
+  const share = async m => {
+    const url = `${window.location.origin}/?browse&movie=${m.id}`;
+    try {
+      if (navigator.share) await navigator.share({ title: tidy(m.title), url });
+      else { await navigator.clipboard.writeText(url); setNote('Link copied'); }
+    } catch { setNote(url); }
+  };
+  const logout = () => { localStorage.removeItem('token'); setUser(null); setMenu(false); };
   const submit = async e => {
     e.preventDefault();
     setError('');
@@ -80,76 +124,161 @@ export default function App() {
       setMode(null);
     } catch (err) { setError(err.message); }
   };
+  const field = key => ({ value: form[key], required: true, onChange: e => setForm({ ...form, [key]: e.target.value }) });
 
-  const filtering = query || genre !== 'All';
+  const card = (m, key) => (
+    <div className="nm-card" key={key || m.id} onClick={() => go(m)}>
+      <Art m={m} />
+      {!(m.poster && !/ytimg|img\.youtube/.test(m.poster)) && <span className="nm-name">{tidy(m.title)}</span>}
+      <button aria-label="Watchlist" className={'nm-mark' + (list.includes(m.id) ? ' on' : '')}
+        onClick={e => toggle(e, m)}>{list.includes(m.id) ? '✓' : '+'}</button>
+      {m.year && <span className="nm-year">{m.year}</span>}
+    </div>
+  );
+
+  const searching = query || genre !== 'All';
   const results = all.filter(m =>
     m.title.toLowerCase().includes(query.toLowerCase()) && (genre === 'All' || m.genre === genre));
   const rows = [
-    ['Chidi Dike', all.filter(m => m.is_chidi_dike)],
-    ['Just Added', all.slice(0, 20)],
-    ['Most Watched', [...all].sort((a, b) => b.trending_score - a.trending_score).slice(0, 20)],
-    ...GENRES.map(g => [g, all.filter(m => m.genre === g)])
+    ['Chidi Dike Movies', all.filter(m => m.is_chidi_dike), '#ff7a1a'],
+    ['Trending Movies', popular.slice(0, 20), '#3b9dff'],
+    ['Just Added', all.slice(0, 20), '#b46bff'],
+    ['My Watchlist', all.filter(m => list.includes(m.id)), '#2fd47a'],
+    ...GENRES.map(g => [`${g} Movies`, all.filter(m => m.genre === g), '#f5c518'])
   ];
-  const field = key => ({ value: form[key], required: true, onChange: e => setForm({ ...form, [key]: e.target.value }) });
+  const related = current ? popular
+    .filter(m => m.id !== current.id)
+    .sort((a, b) => (b.genre === current.genre) - (a.genre === current.genre))
+    .slice(0, 12) : [];
 
   return (
-    <>
-      <header>
-        <button className="logo" onClick={home}>NOLLY<span>MOVIES</span></button>
-        <input className="search" placeholder="Search movies" value={query} onChange={e => setQuery(e.target.value)} />
-        <div className="account">
-          {user?.admin && <a href="/?admin">Admin</a>}
-          {user
-            ? <button className="btn" onClick={() => { localStorage.removeItem('token'); setUser(null); }}>Logout</button>
-            : <button className="btn primary" onClick={() => setMode('login')}>Sign In</button>}
+    <div className="nm">
+      <div className={'nm-top' + (solid ? ' solid' : '')}>
+        {current
+          ? <button className="nm-arrow" aria-label="Back" onClick={home}>←</button>
+          : <button className="nm-logo" onClick={home}>NOLLYMOVIES</button>}
+        {!current && (
+          <div className="nm-search">
+            <button onClick={() => setFilters(!filters)}>▽ Filter</button>
+            <input placeholder="Search" value={query} onChange={e => setQuery(e.target.value)} />
+          </div>
+        )}
+        <div className="nm-actions">
+          <button aria-label="Menu" onClick={() => setMenu(!menu)}>☰</button>
+          <button aria-label="Account" onClick={() => (user ? setMenu(!menu) : setMode('login'))}>👤</button>
+          {menu && (
+            <div className="nm-menu">
+              {user && <b>Hi, {user.name}</b>}
+              <button onClick={home}>Movies</button>
+              <a href="/">Welcome page</a>
+              <a href="/?page=faq">FAQs</a>
+              {user?.admin && <a href="/?admin">Admin</a>}
+              {user && <button onClick={logout}>Logout</button>}
+            </div>
+          )}
         </div>
-      </header>
+      </div>
 
       {!movies && <div className="loading">Loading movies… first visit can take a minute.</div>}
 
-      {hero && !filtering && (
-        <div className="hero" key={hero.id} style={{ backgroundImage: `url(${hero.poster})` }}>
-          <div className="hero-text">
-            <h1>{hero.title}</h1>
-            <p className="meta">{hero.genre} • {hero.year}</p>
-            <button className="btn light" onClick={() => open(hero)}>▶ Play</button>
+      {current ? (
+        <div key={current.id}>
+          <div className="nm-detail">
+            <Art m={current} wide className="nm-back" />
+            <div className="nm-shade" />
+            {card(current)}
+            <div className="nm-text">
+              <h1>{tidy(current.title)}</h1>
+              <div className="nm-meta"><span>Movie</span><span>{current.year}</span></div>
+              <div className="nm-tags">
+                <span>{current.genre}</span>
+                {current.is_chidi_dike && <span>Chidi Dike</span>}
+              </div>
+              <p className="nm-desc">{about(current)}</p>
+              <div className="nm-btns">
+                <button className="nm-btn white" onClick={() => play(current)}>▶ Play</button>
+                <button className="nm-btn" onClick={e => toggle(e, current)}>
+                  {list.includes(current.id) ? '✓ In Watchlist' : '+ Watchlist'}
+                </button>
+                <button className="nm-btn" onClick={() => share(current)}>Share</button>
+              </div>
+              {note && <p>{note}</p>}
+            </div>
           </div>
-          <div className="dots">
-            {featured.map((m, i) => (
-              <button key={m.id} className={m.id === hero.id ? 'on' : ''} onClick={() => setSlide(i)}>
-                <img src={m.poster} alt={m.title} />
-              </button>
-            ))}
+          {castOf(current).length > 0 && (
+            <div className="nm-block">
+              <h2>Cast</h2>
+              <div className="nm-cast">
+                {castOf(current).map(n => <div className="nm-person" key={n}><i>{n[0]}</i>{n}</div>)}
+              </div>
+            </div>
+          )}
+          <div className="nm-block">
+            <Comments movieId={current.id} user={user} onSignIn={() => setMode('login')} />
+          </div>
+          <div className="nm-section">
+            <h2>You may also like</h2>
+            <div className="nm-grid">{related.map(m => card(m))}</div>
           </div>
         </div>
+      ) : searching || filters ? (
+        <>
+          <div className="nm-chips">
+            {['All', ...GENRES].map(g => (
+              <button key={g} className={g === genre ? 'on' : ''} onClick={() => setGenre(g)}>{g}</button>
+            ))}
+          </div>
+          <div className="nm-grid">{results.map(m => card(m))}</div>
+          {movies && !results.length && <p className="empty-msg">No movies found.</p>}
+        </>
+      ) : (
+        <>
+          {hero && (
+            <div className="nm-hero">
+              <Art key={hero.id} m={hero} wide className="nm-back" />
+              <div className="nm-shade" />
+              <div className="nm-text" key={'t' + hero.id}>
+                <h1>{tidy(hero.title)}</h1>
+                <div className="nm-meta"><span>Movie</span><span>{hero.genre}</span><span>{hero.year}</span></div>
+                <p className="nm-desc">{about(hero)}</p>
+                <div className="nm-btns">
+                  <button className="nm-btn white" onClick={() => go(hero, true)}>▶ Play</button>
+                  <button className="nm-btn" onClick={() => go(hero)}>ⓘ See More</button>
+                </div>
+              </div>
+              <Scroller items={featured} render={(m, key) => (
+                <button className="nm-wide" key={key} onClick={() => go(m)}>
+                  <Art m={m} wide />
+                  <span>{tidy(m.title)}</span>
+                </button>
+              )} />
+            </div>
+          )}
+          {rows.map(([title, items, color]) => items.length > 0 && (
+            <div className="nm-section" key={title}>
+              <h2 style={{ color }}>{title}</h2>
+              <Scroller items={items} render={card} />
+            </div>
+          ))}
+        </>
       )}
 
-      <main>
-        <div className="pills">
-          {['All', ...GENRES].map(g => (
-            <button key={g} className={g === genre ? 'on' : ''} onClick={() => setGenre(g)}>{g}</button>
-          ))}
+      <div className="nm-foot">
+        <button className="nm-logo" onClick={home}>NOLLYMOVIES</button>
+        <div>
+          <a href="/?page=terms">Terms of Service</a>
+          <a href="/?page=policy">Privacy Policy</a>
+          <a href="/?page=faq">FAQs</a>
+          <a href="/?page=contact">Contact</a>
         </div>
-        {filtering
-          ? <div className="grid">{results.map(m => <Card key={m.id} m={m} onPick={open} />)}</div>
-          : rows.map(([title, list], i) => (
-              <Row key={title} title={title} list={list} color={COLORS[i % COLORS.length]} onPick={open} />
-            ))}
-      </main>
+        <p>This site does not store video files on its server. Videos are linked from third-party services.</p>
+      </div>
 
-      <footer><button className="logo" onClick={home}>NOLLY<span>MOVIES</span></button></footer>
-
-      {current && (
+      {playing && current && (
         <div className="overlay">
           <div className="modal wide">
-            <button className="close" onClick={() => setCurrent(null)}>✕</button>
+            <button className="close" onClick={() => setPlaying(false)}>✕</button>
             <Player url={current.video_url} loggedIn={!!user} onSignup={() => setMode('register')} />
-            <div className="info">
-              <h2>{current.title}</h2>
-              <p className="meta">{current.genre} • {current.year}</p>
-              <p>{current.synopsis}</p>
-              <Comments key={current.id} movieId={current.id} user={user} onSignIn={() => setMode('login')} />
-            </div>
           </div>
         </div>
       )}
@@ -170,6 +299,6 @@ export default function App() {
           </form>
         </div>
       )}
-    </>
+    </div>
   );
 }

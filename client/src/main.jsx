@@ -1,13 +1,19 @@
-export const API = import.meta.env.VITE_API_URL;
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App.jsx';
+import Admin from './Admin.jsx';
+import './style.css';
 
-export const headers = () => {
-  const token = localStorage.getItem('token');
-  return { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) };
-};
-
-export async function call(path, method = 'GET', body) {
-  const r = await fetch(API + path, { method, headers: headers(), body: body && JSON.stringify(body) });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error || 'Request failed');
-  return data;
+class Catch extends React.Component {
+  state = { error: null };
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    return this.state.error
+      ? <pre style={{ padding: 20, whiteSpace: 'pre-wrap', color: 'red' }}>{String(this.state.error.stack)}</pre>
+      : this.props.children;
+  }
 }
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <Catch>{window.location.search.includes('admin') ? <Admin /> : <App />}</Catch>
+);

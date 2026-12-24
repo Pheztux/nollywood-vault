@@ -1,0 +1,174 @@
+/* NOLLYMOVIES DESIGN REFINEMENTS */
+
+.nm {
+  --gutter: clamp(12px, 1.5vw, 28px);
+}
+
+.nm-text h1,
+.nm-preview h3,
+.nm-preview-art span,
+.nm-card-label,
+.nm-desc {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.nm-hero .nm-text h1 {
+  font-size: clamp(23px, 2.2vw, 36px);
+  font-weight: 750;
+}
+
+.nm-track {
+  gap: 10px;
+}
+
+.nm-card {
+  border-radius: 6px;
+}
+
+/* NINE PORTRAIT MOVIE CARDS PER SCREEN */
+
+@media (min-width: 1100px) {
+  .nm-track .nm-card:not(.nm-wide) {
+    flex: 0 0 calc((100% - 80px) / 9);
+  }
+
+  .nm-grid {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 1099px) {
+  .nm-track .nm-card:not(.nm-wide) {
+    flex: 0 0 calc((100% - 50px) / 6);
+  }
+
+  .nm-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 700px) {
+  .nm-track .nm-card:not(.nm-wide) {
+    flex: 0 0 calc((100% - 20px) / 3);
+  }
+
+  .nm-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+/* CLEANER HOVER PREVIEW */
+
+.nm-preview {
+  border-radius: 12px;
+  background: #080808;
+  box-shadow: 0 12px 40px #000d;
+}
+
+.nm-preview-art span {
+  font-size: 23px;
+  font-weight: 750;
+}
+
+.nm-preview-body {
+  padding: 15px;
+}
+
+.nm-preview-body h3 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 10px 0;
+}
+
+.nm-preview-body p {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #d0d0d0;
+}
+
+.nm-preview-body .nm-btn.white {
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+/* YOUTUBE VIEW COUNTER */
+
+.nm-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid #facc1540;
+  border-radius: 30px;
+  background: #171300e6;
+  color: #facc15;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nm-views svg {
+  width: 20px;
+  height: 20px;
+  animation: nm-view-glow 3s infinite;
+}
+
+.nm-preview-art .nm-views {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  left: auto;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+@keyframes nm-view-glow {
+  0%, 100% {
+    filter: drop-shadow(0 0 2px #facc1540);
+  }
+
+  50% {
+    filter: drop-shadow(0 0 7px #facc1580);
+  }
+}
+
+/* GOOGLE AUTHENTICATION */
+
+.nm-google-auth {
+  width: min(420px, 100%);
+  padding: 35px 24px;
+  border: 1px solid #333;
+  border-radius: 18px;
+  background: #121212;
+  text-align: center;
+}
+
+.nm-google-auth h2 {
+  font-size: 25px;
+  margin-bottom: 12px;
+}
+
+.nm-google-auth p {
+  color: #aaa;
+  font-size: 14px;
+  line-height: 1.6;
+  margin-bottom: 20px;
+}
+
+.nm-google-button,
+.nm-captcha {
+  display: flex;
+  justify-content: center;
+  margin: 18px auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nm-views svg {
+    animation: none;
+  }
+}

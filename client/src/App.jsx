@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { API, headers } from './api';
+import Player from './Player';
 
 export default function App() {
   const [movies, setMovies] = useState([]);

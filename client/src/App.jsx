@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { call } from './api.js';
 import Player from './Player.jsx';
+import Comments from './Comments.jsx';
 
 const GENRES = ['Action', 'Comedy', 'Drama', 'Thriller', 'Fantasy'];
 const COLORS = ['#ff7a1a', '#3b9dff', '#b46bff', '#2fd47a', '#f5c518', '#ff4d6d'];
@@ -51,28 +52,21 @@ export default function App() {
   const [mode, setMode] = useState(null);
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
-  const [comments, setComments] = useState({ site: [], youtube: [] });
-  const [text, setText] = useState('');
 
   useEffect(() => {
     call('/movies').then(setMovies).catch(() => setMovies([]));
     if (localStorage.getItem('token')) call('/me').then(setUser).catch(() => localStorage.removeItem('token'));
+    const t = setInterval(() => setSlide(s => s + 1), 6000);
+    return () => clearInterval(t);
   }, []);
 
   const all = movies || [];
   const featured = all.slice(0, 6);
   const hero = featured[slide % (featured.length || 1)];
 
-  useEffect(() => {
-    const t = setInterval(() => setSlide(s => s + 1), 6000);
-    return () => clearInterval(t);
-  }, []);
-
   const open = m => {
     setCurrent(m);
-    setComments({ site: [], youtube: [] });
     call(`/movies/${m.id}/play`, 'POST').catch(() => {});
-    call(`/movies/${m.id}/comments`).then(setComments).catch(() => {});
   };
   const home = () => { setCurrent(null); setQuery(''); setGenre('All'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
@@ -85,13 +79,6 @@ export default function App() {
       setUser(data.user);
       setMode(null);
     } catch (err) { setError(err.message); }
-  };
-
-  const post = async e => {
-    e.preventDefault();
-    await call(`/movies/${current.id}/comments`, 'POST', { comment: text });
-    setText('');
-    setComments(await call(`/movies/${current.id}/comments`));
   };
 
   const filtering = query || genre !== 'All';
@@ -161,16 +148,7 @@ export default function App() {
               <h2>{current.title}</h2>
               <p className="meta">{current.genre} • {current.year}</p>
               <p>{current.synopsis}</p>
-              <h3>Comments</h3>
-              {user
-                ? <form className="say" onSubmit={post}>
-                    <input value={text} onChange={e => setText(e.target.value)} placeholder="Share your thoughts" required />
-                    <button className="btn primary">Post</button>
-                  </form>
-                : <button className="btn" onClick={() => setMode('login')}>Sign in to comment</button>}
-              {comments.site.map((c, i) => <p key={i}><b>{c.name}</b> {c.comment}</p>)}
-              {comments.youtube.length > 0 && <h4>Comments from YouTube</h4>}
-              {comments.youtube.map((c, i) => <p key={'y' + i}><b>{c.name}</b> {c.comment}</p>)}
+              <Comments key={current.id} movieId={current.id} user={user} onSignIn={() => setMode('login')} />
             </div>
           </div>
         </div>

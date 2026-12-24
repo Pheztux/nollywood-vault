@@ -4,7 +4,7 @@ import { API, headers } from './api';
 export default function App() {
   const [movies, setMovies] = useState([]);
   const [trending, setTrending] = useState([]);
-  const [chidi, setChidi] = useState({ profile: {}, movies: [] });
+  const [chidi, setChidi] = useState({ profile: { name: 'Chidi Dike', bio: 'Loading Chidi Dike spotlight...', photo: 'https://images.unsplash.com/photo-1531384441138-2736e62e0919?w=600', stats: { movies: 120, yearsActive: 28, fans: '5M+' } }, movies: [] });
   const [watchlist, setWatchlist] = useState([]);
   const [user, setUser] = useState(null);
   const [search, setSearch] = useState('');
@@ -21,15 +21,11 @@ export default function App() {
   const [videoFile, setVideoFile] = useState(null);
 
   const load = async () => {
-    const m = await fetch(`${API}/movies?search=${search}&genre=${genre}`).then(r => r.json()).catch(() => []);
-    setMovies(Array.isArray(m) ? m : []);
-    const t = await fetch(`${API}/movies/trending`).then(r => r.json()).catch(() => []);
-    setTrending(Array.isArray(t) ? t : []);
-    const c = await fetch(`${API}/chidi-dike`).then(r => r.json()).catch(() => ({ profile: {}, movies: [] }));
-    setChidi(c);
+    try { const m = await fetch(`${API}/movies?search=${search}&genre=${genre}`).then(r => r.json()); setMovies(Array.isArray(m) ? m : []); } catch { setMovies([]); }
+    try { const t = await fetch(`${API}/movies/trending`).then(r => r.json()); setTrending(Array.isArray(t) ? t : []); } catch { setTrending([]); }
+    try { const c = await fetch(`${API}/chidi-dike`).then(r => r.json()); if (c && c.profile && Array.isArray(c.movies)) setChidi(c); } catch {}
     if (localStorage.getItem('token')) {
-      const wl = await fetch(`${API}/watchlist`, { headers: headers() }).then(r => r.json()).catch(() => []);
-      setWatchlist(Array.isArray(wl) ? wl : []);
+      try { const wl = await fetch(`${API}/watchlist`, { headers: headers() }).then(r => r.json()); setWatchlist(Array.isArray(wl) ? wl : []); } catch { setWatchlist([]); }
     }
   };
 
@@ -41,11 +37,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (selected) fetch(`${API}/movies/${selected.id}/reviews`).then(r => r.json()).then(setReviews).catch(() => []);
+    if (selected) fetch(`${API}/movies/${selected.id}/reviews`).then(r => r.json()).then(d => setReviews(Array.isArray(d) ? d : [])).catch(() => setReviews([]));
   }, [selected]);
 
-  const open = async (id) => setSelected(await fetch(`${API}/movies/${id}`).then(r => r.json()));
-
+  const open = async (id) => { try { setSelected(await fetch(`${API}/movies/${id}`).then(r => r.json())); } catch {} };
   const toggleWL = async (id) => {
     if (!user) return setShowAuth(true);
     const inWL = watchlist.some(w => w.id === id);
@@ -53,21 +48,18 @@ export default function App() {
     else await fetch(`${API}/watchlist`, { method: 'POST', headers: headers(), body: JSON.stringify({ movieId: id }) });
     load();
   };
-
   const doAuth = async (e) => {
     e.preventDefault();
     const url = authMode === 'login' ? '/auth/login' : '/auth/register';
     const d = await fetch(API + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authForm) }).then(r => r.json());
     if (d.token) { localStorage.setItem('token', d.token); setUser(d.user); setShowAuth(false); load(); } else alert(d.error || 'Error');
   };
-
   const submitReview = async () => {
     if (!user) return setShowAuth(true);
     await fetch(`${API}/movies/${selected.id}/reviews`, { method: 'POST', headers: headers(), body: JSON.stringify(reviewForm) });
     setSelected(await fetch(`${API}/movies/${selected.id}`).then(r => r.json()));
     setReviews(await fetch(`${API}/movies/${selected.id}/reviews`).then(r => r.json()));
   };
-
   const addMovie = async (e) => {
     e.preventDefault();
     let url = movieForm.video_url;
@@ -82,7 +74,7 @@ export default function App() {
 
   const card = (m) => (
     <div key={m.id} className="card" onClick={() => open(m.id)}>
-      <img src={m.poster} />
+      <img src={m.poster || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500'} />
       <div className="card-body">
         <h3>{m.title} {m.is_chidi_dike ? '⭐' : ''}</h3>
         <p>{m.year} • {m.genre}</p>
@@ -118,12 +110,12 @@ export default function App() {
 
       <section id="chidi" className="chidi-spotlight">
         <div className="chidi-card">
-          <img src={chidi.profile.photo} />
-          <div><span className="badge">⭐ SPOTLIGHT</span><h1>{chidi.profile.name}</h1><p>{chidi.profile.bio}</p>
-          <div className="stats"><div><b>{chidi.profile.stats?.movies}</b><br/>Movies</div><div><b>{chidi.profile.stats?.yearsActive}</b><br/>Years</div><div><b>{chidi.profile.stats?.fans}</b><br/>Fans</div></div></div>
+          <img src={chidi.profile?.photo} />
+          <div><span className="badge">⭐ SPOTLIGHT</span><h1>{chidi.profile?.name}</h1><p>{chidi.profile?.bio}</p>
+          <div className="stats"><div><b>{chidi.profile?.stats?.movies}</b><br/>Movies</div><div><b>{chidi.profile?.stats?.yearsActive}</b><br/>Years</div><div><b>{chidi.profile?.stats?.fans}</b><br/>Fans</div></div></div>
         </div>
         <h2>⭐ Chidi Dike Filmography</h2>
-        <div className="movie-row">{chidi.movies?.map(card)}</div>
+        <div className="movie-row">{(chidi.movies || []).map(card)}</div>
       </section>
 
       <section id="trending"><h2>🔥 Trending Now</h2><div className="movie-row">{trending.map(card)}</div></section>

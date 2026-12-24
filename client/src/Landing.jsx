@@ -3,6 +3,16 @@ import { call } from './api.js';
 import Player from './Player.jsx';
 import './landing.css';
 
+const ABOUT = [
+  'NollyMovies is an online home for Nollywood, bringing the drama, laughter, romance and suspense of Nigerian cinema to your fingertips. Whether you are a lifelong fan or discovering these stories for the first time, it is an easy place to find something to watch and settle in.',
+  'Our collection covers action, comedy, drama, thriller and fantasy titles, with a special spotlight on Chidi Dike. From village tales and family battles to city romances and crime stories, there is something for many tastes and moods. New titles are added to the collection over time, so it is worth coming back to see what has arrived.',
+  'Finding a movie is simple. Search by title, filter by genre, or scroll through rows such as Just Added and Most Watched. The changing banner puts featured films up front, and a single click opens the player, so you spend less time looking and more time watching.',
+  'Videos play right here on the page, with full screen available from the player. Picture quality adjusts to your internet connection where the video supports it, helping playback stay smooth whether you are on home broadband or mobile data. Many titles can be enjoyed in high definition when the original upload offers it.',
+  'NollyMovies works on laptops, tablets and smartphones through your web browser, with nothing to install. Your place in a movie is saved on your device, so when you return on the same device and browser, you can carry on where you stopped instead of hunting for the scene you were watching.',
+  'Movies are better when you can talk about them. Create a free account to leave comments, share what you thought of a performance or an ending, and see what other viewers are saying. Selected comments from the original video are also shown beneath many titles.',
+  'In short, NollyMovies brings Nollywood favourites, simple browsing, continue watching and lively conversation together in one place. Get your snacks ready, press Explore Now and enjoy the show. Welcome to NollyMovies, where Nigerian stories come to life.'
+];
+
 const PAGES = {
   about: ['About NollyMovies', 'Your home for Nollywood', [
     ['What is NollyMovies?', 'A place to discover and watch Nollywood movies, with a special spotlight on Chidi Dike.'],
@@ -28,7 +38,7 @@ const LINKS = [['about', 'About'], ['faq', 'FAQs'], ['terms', 'Terms of Service'
 
 const Logo = () => <a className="lp-logo" href="/">NOLLYMOVIES</a>;
 const Icon = ({ d }) => (
-  <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
     <path d={d} />
   </svg>
 );
@@ -151,10 +161,7 @@ export default function Landing() {
           ) : (
             <article className="lp-about">
               <h2>NollyMovies - Watch Nollywood Movies Online for Free!</h2>
-              <p>NollyMovies brings the drama, laughter and suspense of Nollywood to your screen, all in one easy place.</p>
-              <p>Browse action, comedy, drama, thriller and fantasy titles, with a special collection for fans of Chidi Dike.</p>
-              <p>Watch on your phone, tablet or computer. The player adjusts to your internet connection.</p>
-              <p>Create a free account to keep watching and join the conversation in the comments.</p>
+              {ABOUT.map((text, i) => <p key={i}>{text}</p>)}
             </article>
           )}
         </>

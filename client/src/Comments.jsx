@@ -1,10 +1,56 @@
-.comments{margin-top:24px}
-.comments h3{margin-bottom:14px}
-.comments h4{margin:20px 0 10px;color:#aaa}
-.comment{display:flex;gap:12px;background:#1a1a1f;border:1px solid #2a2a30;border-radius:12px;padding:14px;margin-bottom:10px}
-.avatar{flex:0 0 40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff}
-.comment-body{min-width:0;flex:1}
-.comment-body b{display:block;font-size:13px;margin-bottom:4px}
-.comment-body p{font-size:14px;line-height:1.5;margin:0;white-space:pre-line;overflow-wrap:anywhere}
-.comment-body p.short{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.more{color:#aaa;font-size:13px;font-weight:600;margin-top:6px}
+import { useEffect, useState } from 'react';
+import { call } from './api.js';
+import './comments.css';
+
+const COLORS = ['#c2410c', '#1d4ed8', '#7e22ce', '#15803d', '#be123c', '#0f766e'];
+
+function Comment({ name, comment }) {
+  const [open, setOpen] = useState(false);
+  const letter = name.replace('@', '').charAt(0).toUpperCase();
+  const long = comment.length > 180 || comment.split('\n').length > 3;
+  return (
+    <div className="comment">
+      <div className="avatar" style={{ background: COLORS[name.length % COLORS.length] }}>{letter}</div>
+      <div className="comment-body">
+        <b>{name}</b>
+        <p className={long && !open ? 'short' : ''}>{comment}</p>
+        {long && <button className="more" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Read more'}</button>}
+      </div>
+    </div>
+  );
+}
+
+export default function Comments({ movieId, user, onSignIn }) {
+  const [data, setData] = useState({ site: [], youtube: [] });
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const load = () => call(`/movies/${movieId}/comments`).then(setData).catch(() => {});
+
+  useEffect(() => { load(); }, [movieId]);
+
+  const post = async e => {
+    e.preventDefault();
+    setError('');
+    try {
+      await call(`/movies/${movieId}/comments`, 'POST', { comment: text });
+      setText('');
+      load();
+    } catch (err) { setError(err.message); }
+  };
+
+  return (
+    <div className="comments">
+      <h3>Comments</h3>
+      {user
+        ? <form className="say" onSubmit={post}>
+            <input value={text} onChange={e => setText(e.target.value)} placeholder="Add a comment" required />
+            <button className="btn primary">Post</button>
+          </form>
+        : <button className="btn" onClick={onSignIn}>Sign in to comment</button>}
+      {error && <p className="error">{error}</p>}
+      {data.site.map((c, i) => <Comment key={'s' + i} {...c} />)}
+      {data.youtube.length > 0 && <h4>Top comments from YouTube</h4>}
+      {data.youtube.slice(0, 4).map((c, i) => <Comment key={'y' + i} {...c} />)}
+    </div>
+  );
+}

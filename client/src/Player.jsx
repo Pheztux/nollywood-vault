@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
 
-const LIMIT = 60;
+import { useEffect, useRef, useState } from 'react';
+import { playbackTracker, track } from './analytics.js';
 
 export default function Player({
   url,
+  movieId,
   loggedIn,
   onSignup
 }) {
@@ -11,6 +12,7 @@ export default function Player({
   const video = useRef(null);
   const player = useRef(null);
   const logged = useRef(loggedIn);
+  const tracker = useRef(null);
   const [locked, setLocked] = useState(false);
 
   const id = url?.match(
@@ -29,40 +31,46 @@ export default function Player({
 
   logged.current = loggedIn;
 
-  const track = (time, duration, pause) => {
+  function update(time, duration, playing, pause) {
     if (!Number.isFinite(time)) return;
+
+    tracker.current?.sample(time, playing);
 
     if (duration && duration - time < 60) {
       localStorage.removeItem(key);
-
     } else if (time > 5) {
       localStorage.setItem(key, time);
     }
 
-    // Only directly hosted, authorised video files
-    // may use the website's sign-in restriction.
-
-    if (file && !logged.current && time >= LIMIT) {
+    if (file && !logged.current && time >= 60) {
       pause();
+      setLocked(true);
 
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       }
-
-      setLocked(true);
     }
-  };
+  }
 
   useEffect(() => {
     setLocked(false);
 
-    if (!id) return;
+    const t = playbackTracker(movieId, url);
+    tracker.current = t;
+
+    if (!movieId) {
+      track('movie_click', { video_url: url });
+    }
+
+    const flush = () => t.flush();
+
+    window.addEventListener('pagehide', flush);
 
     let timer;
     let stopped = false;
 
     const start = () => {
-      if (stopped || !box.current) return;
+      if (stopped || !box.current || player.current) return;
 
       const el = document.createElement('div');
       box.current.appendChild(el);
@@ -77,7 +85,7 @@ export default function Player({
           rel: 0,
           playsinline: 1,
           start: saved,
-          origin: window.location.origin
+          origin: location.origin
         },
 
         events: {
@@ -89,62 +97,70 @@ export default function Player({
 
               if (
                 p?.getCurrentTime &&
-                p?.getDuration
+                p?.getDuration &&
+                p?.getPlayerState
               ) {
-                track(
+                update(
                   p.getCurrentTime(),
                   p.getDuration(),
+                  p.getPlayerState() === 1,
                   () => p.pauseVideo()
                 );
               }
             }, 1000);
+          },
+
+          onStateChange: e => {
+            if (e.data !== 1) {
+              t.sample(0, false);
+              t.flush();
+            }
           }
         }
       });
     };
 
-    if (window.YT?.Player) {
-      start();
+    if (id) {
+      if (window.YT?.Player) {
+        start();
+      } else {
+        window.onYouTubeIframeAPIReady = start;
 
-    } else {
-      window.onYouTubeIframeAPIReady = start;
-
-      if (!document.getElementById('yt-api')) {
-        const s = document.createElement('script');
-
-        s.id = 'yt-api';
-        s.src = 'https://www.youtube.com/iframe_api';
-
-        document.body.appendChild(s);
+        if (!document.getElementById('yt-api')) {
+          const s = document.createElement('script');
+          s.id = 'yt-api';
+          s.src = 'https://www.youtube.com/iframe_api';
+          document.body.appendChild(s);
+        }
       }
     }
 
     return () => {
       stopped = true;
+      t.flush();
+
       clearInterval(timer);
+      window.removeEventListener('pagehide', flush);
+
       player.current?.destroy?.();
       player.current = null;
 
       if (box.current) box.current.innerHTML = '';
     };
-  }, [url]);
+  }, [url, movieId]);
 
   useEffect(() => {
-    if (!loggedIn || !locked) return;
+    if (loggedIn && locked) {
+      setLocked(false);
 
-    setLocked(false);
-
-    if (file) {
-      video.current?.play()?.catch(() => {});
+      if (file) {
+        video.current?.play()?.catch(() => {});
+      }
     }
   }, [loggedIn, locked, file]);
 
   if (!id && !file) {
-    return (
-      <div className="player empty">
-        Video unavailable
-      </div>
-    );
+    return <div className="player empty">Video unavailable</div>;
   }
 
   return (
@@ -164,11 +180,18 @@ export default function Player({
               e.target.duration || saved
             );
           }}
-          onTimeUpdate={e => track(
+          onTimeUpdate={e => update(
             e.target.currentTime,
             e.target.duration,
+            !e.target.paused && !e.target.seeking,
             () => e.target.pause()
           )}
+          onPause={() => {
+            tracker.current?.sample(0, false);
+            tracker.current?.flush();
+          }}
+          onSeeking={() => tracker.current?.sample(0, false)}
+          onEnded={() => tracker.current?.flush()}
         />
       ) : (
         <div ref={box} className="frame" />
@@ -177,8 +200,7 @@ export default function Player({
       {locked && file && (
         <div className="lock">
           <h3>Enjoying the movie?</h3>
-
-          <p>Sign in to continue watching. It's free.</p>
+          <p>Sign in to continue watching.</p>
 
           <button
             className="btn primary"

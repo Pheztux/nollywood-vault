@@ -1,157 +1,313 @@
-
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { randomBytes } = require('crypto');
+const { OAuth2Client } = require('google-auth-library');
 const db = require('./db');
 
 const app = express();
+const google = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const HOST = 'nollywood-vault-client.vercel.app';
+
 app.use(cors());
 app.use(express.json({ limit: '1mb' }));
 
-const wrap = fn => (req, res) => fn(req, res).catch(e => {
-  console.error(e);
-  res.status(500).json({ error: 'Something went wrong' });
-});
+const wrap = fn => (req, res, next) =>
+  Promise.resolve(fn(req, res, next)).catch(e => {
+    console.error('Request failed:', e.code || e.name);
+    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  });
 
-const isAdmin = email =>
-  email.toLowerCase() ===
-  (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const isAdmin = u =>
+  !!u.google_sub &&
+  u.google_email_authoritative === true &&
+  !!process.env.ADMIN_EMAIL &&
+  u.email.toLowerCase() ===
+    process.env.ADMIN_EMAIL.trim().toLowerCase();
+
+const publicUser = u => ({
+  name: u.name,
+  email: u.email,
+  admin: isAdmin(u)
+});
 
 const session = u => ({
   token: jwt.sign(
-    { id: u.id },
+    {
+      id: u.id,
+      googleSub: u.google_sub,
+      provider: 'google'
+    },
     process.env.JWT_SECRET,
-    { expiresIn: '30d' }
+    {
+      algorithm: 'HS256',
+      expiresIn: '30d'
+    }
   ),
-  user: {
-    name: u.name,
-    email: u.email,
-    admin: isAdmin(u.email)
-  }
+  user: publicUser(u)
 });
 
-const auth = wrap(async (req, res) => {
-  let id;
+const auth = wrap(async (req, res, next) => {
+  let payload;
 
   try {
-    id = jwt.verify(
+    payload = jwt.verify(
       (req.headers.authorization || '').split(' ')[1],
-      process.env.JWT_SECRET
-    ).id;
+      process.env.JWT_SECRET,
+      { algorithms: ['HS256'] }
+    );
+
+    if (
+      payload.provider !== 'google' ||
+      !payload.googleSub
+    ) throw new Error('Invalid session');
+
   } catch {
     return res.status(401).json({
-      error: 'Please log in again'
+      error: 'Please sign in with Google'
     });
   }
 
   const { rows } = await db.query(
-    'SELECT id,name,email FROM users WHERE id=$1',
-    [id]
+    `SELECT id,name,email,google_sub,
+     google_email_authoritative
+     FROM users WHERE id=$1 AND google_sub=$2`,
+    [payload.id, payload.googleSub]
   );
 
   if (!rows[0]) {
     return res.status(401).json({
-      error: 'Please log in again'
+      error: 'Please sign in again'
     });
   }
 
   req.user = rows[0];
-  req.next();
+  next();
 });
 
 const admin = (req, res, next) =>
-  isAdmin(req.user.email)
+  isAdmin(req.user)
     ? next()
     : res.status(403).json({ error: 'Admin only' });
-
-const guard = (...m) =>
-  m.map(f => (req, res, next) => {
-    req.next = next;
-    f(req, res, next);
-  });
 
 app.get('/', (req, res) =>
   res.send('NollyMovies API running')
 );
 
-// ========================================
-// AUTHENTICATION
-// ========================================
+// GOOGLE SIGN-IN AND CAPTCHA
 
-app.post('/api/register', wrap(async (req, res) => {
-  const { name, password } = req.body;
-  const email = (req.body.email || '').trim().toLowerCase();
+app.post('/api/auth/google', wrap(async (req, res) => {
+  const { credential, captchaToken } = req.body;
 
   if (
-    !name ||
-    !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) ||
-    (password || '').length < 8
+    !process.env.GOOGLE_CLIENT_ID ||
+    !process.env.TURNSTILE_SECRET_KEY ||
+    !process.env.JWT_SECRET
   ) {
-    return res.status(400).json({
-      error: 'Enter a name, a valid email and a password of 8+ characters'
+    return res.status(503).json({
+      error: 'Authentication is not configured'
     });
   }
-
-  const found = await db.query(
-    'SELECT 1 FROM users WHERE lower(email)=$1',
-    [email]
-  );
-
-  if (found.rows[0]) {
-    return res.status(400).json({
-      error: 'Email already registered. Please log in.'
-    });
-  }
-
-  const { rows } = await db.query(
-    `INSERT INTO users(name,email,password_hash)
-     VALUES($1,$2,$3) RETURNING *`,
-    [name, email, await bcrypt.hash(password, 10)]
-  );
-
-  res.json(session(rows[0]));
-}));
-
-app.post('/api/login', wrap(async (req, res) => {
-  const { rows } = await db.query(
-    'SELECT * FROM users WHERE lower(email)=$1',
-    [(req.body.email || '').trim().toLowerCase()]
-  );
 
   if (
-    !rows[0] ||
-    !(await bcrypt.compare(
-      req.body.password || '',
-      rows[0].password_hash
-    ))
+    typeof credential !== 'string' ||
+    credential.length > 12000 ||
+    typeof captchaToken !== 'string' ||
+    !captchaToken ||
+    captchaToken.length > 2048
   ) {
     return res.status(400).json({
-      error: 'Wrong email or password'
+      error: 'Complete the security verification first'
     });
   }
 
-  res.json(session(rows[0]));
+  const verification = await fetch(
+    'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+    {
+      method: 'POST',
+      body: new URLSearchParams({
+        secret: process.env.TURNSTILE_SECRET_KEY,
+        response: captchaToken
+      }),
+      signal: AbortSignal.timeout(10000)
+    }
+  );
+
+  const captcha = await verification.json();
+
+  if (
+    !verification.ok ||
+    !captcha.success ||
+    captcha.hostname !== HOST ||
+    captcha.action !== 'google_login'
+  ) {
+    return res.status(403).json({
+      error: 'Security verification failed. Please try again.'
+    });
+  }
+
+  let profile;
+
+  try {
+    const ticket = await google.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID
+    });
+
+    profile = ticket.getPayload();
+
+  } catch {
+    return res.status(401).json({
+      error: 'Google authentication failed'
+    });
+  }
+
+  if (
+    !profile?.email ||
+    !profile?.sub ||
+    profile.email_verified !== true
+  ) {
+    return res.status(403).json({
+      error: 'A verified Google email is required'
+    });
+  }
+
+  const email = profile.email.trim().toLowerCase();
+  const name = String(profile.name || email.split('@')[0])
+    .slice(0, 100);
+
+  const authoritative =
+    email.endsWith('@gmail.com') ||
+    !!profile.hd;
+
+  const client = await db.connect();
+  let user;
+
+  try {
+    await client.query('BEGIN');
+
+    await client.query(
+      'LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE'
+    );
+
+    const linked = await client.query(
+      'SELECT * FROM users WHERE google_sub=$1',
+      [profile.sub]
+    );
+
+    if (linked.rows[0]) {
+      if (linked.rows[0].email.toLowerCase() !== email) {
+        await client.query('ROLLBACK');
+
+        return res.status(409).json({
+          error: 'Your Google email has changed. Contact the site administrator.'
+        });
+      }
+
+      const updated = await client.query(
+        `UPDATE users
+         SET google_email_authoritative=$1
+         WHERE id=$2 RETURNING *`,
+        [authoritative, linked.rows[0].id]
+      );
+
+      user = updated.rows[0];
+
+    } else {
+      const existing = await client.query(
+        'SELECT * FROM users WHERE lower(email)=$1',
+        [email]
+      );
+
+      if (existing.rows.length > 1) {
+        await client.query('ROLLBACK');
+
+        return res.status(409).json({
+          error: 'Duplicate accounts found. Contact the administrator.'
+        });
+      }
+
+      if (existing.rows[0]) {
+        const old = existing.rows[0];
+
+        if (old.google_sub || !authoritative) {
+          await client.query('ROLLBACK');
+
+          return res.status(409).json({
+            error: 'This account cannot be linked automatically. Contact the administrator.'
+          });
+        }
+
+        const updated = await client.query(
+          `UPDATE users
+           SET google_sub=$1,
+               google_email_authoritative=$2
+           WHERE id=$3 RETURNING *`,
+          [profile.sub, authoritative, old.id]
+        );
+
+        user = updated.rows[0];
+
+      } else {
+        const unusedPassword = await bcrypt.hash(
+          randomBytes(32).toString('hex'),
+          10
+        );
+
+        const inserted = await client.query(
+          `INSERT INTO users(
+             name,email,password_hash,
+             google_sub,google_email_authoritative
+           )
+           VALUES($1,$2,$3,$4,$5)
+           RETURNING *`,
+          [
+            name,
+            email,
+            unusedPassword,
+            profile.sub,
+            authoritative
+          ]
+        );
+
+        user = inserted.rows[0];
+      }
+    }
+
+    await client.query('COMMIT');
+
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+
+  } finally {
+    client.release();
+  }
+
+  res.json(session(user));
 }));
 
-app.get('/api/me', guard(auth), (req, res) =>
-  res.json({
-    name: req.user.name,
-    email: req.user.email,
-    admin: isAdmin(req.user.email)
+// DISABLE OLD PASSWORD AUTHENTICATION
+
+app.post(['/api/register', '/api/login'], (req, res) =>
+  res.status(410).json({
+    error: 'Please use Continue with Google'
   })
 );
 
-// ========================================
+app.get('/api/me', auth, (req, res) =>
+  res.json(publicUser(req.user))
+);
+
 // MOVIE CATALOGUE
-// ========================================
 
 app.get('/api/movies', wrap(async (req, res) => {
-  res.json(
-    (await db.query(
-      'SELECT * FROM movies ORDER BY id DESC'
-    )).rows
+  const { rows } = await db.query(
+    'SELECT * FROM movies ORDER BY id DESC'
   );
+
+  res.json(rows);
 }));
 
 app.post('/api/movies/:id/play', wrap(async (req, res) => {
@@ -165,39 +321,20 @@ app.post('/api/movies/:id/play', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ========================================
-// ADD MOVIES
-// ========================================
-
-app.post('/api/movies', guard(auth, admin), wrap(async (req, res) => {
+app.post('/api/movies', auth, admin, wrap(async (req, res) => {
   let added = 0;
 
   for (const m of req.body.movies || []) {
     const r = await db.query(
       `INSERT INTO movies(
-        title,
-        year,
-        genre,
-        poster,
-        video_url,
-        synopsis,
-        is_chidi_dike,
-        is_trending,
-        trending_score
-      )
-      SELECT
-        $1::text,
-        $2::int,
-        $3::text,
-        $4::text,
-        $5::text,
-        $6::text,
-        $7::boolean,
-        true,
-        0
-      WHERE NOT EXISTS (
-        SELECT 1 FROM movies WHERE video_url=$5::text
-      )`,
+         title,year,genre,poster,video_url,
+         synopsis,is_chidi_dike,is_trending,trending_score
+       )
+       SELECT $1::text,$2::int,$3::text,$4::text,
+              $5::text,$6::text,$7::boolean,true,0
+       WHERE NOT EXISTS (
+         SELECT 1 FROM movies WHERE video_url=$5::text
+       )`,
       [
         m.title,
         m.year,
@@ -215,85 +352,10 @@ app.post('/api/movies', guard(auth, admin), wrap(async (req, res) => {
   res.json({ added });
 }));
 
-// ========================================
-// EDIT MOVIES
-// ========================================
-
-app.put('/api/movies/:id', guard(auth, admin), wrap(async (req, res) => {
-  const m = req.body;
-
-  await db.query(
-    `UPDATE movies SET
-      title=$1,
-      genre=$2,
-      year=$3,
-      synopsis=$4,
-      poster=$5,
-      is_chidi_dike=$6,
-      curated_synopsis=COALESCE($7,curated_synopsis),
-      backdrop=COALESCE($8,backdrop),
-      cast_members=COALESCE($9::jsonb,cast_members)
-      WHERE id=$10`,
-    [
-      m.title,
-      m.genre,
-      m.year || null,
-      m.synopsis,
-      m.poster,
-      !!m.is_chidi_dike,
-
-      m.curated_synopsis === undefined
-        ? null
-        : String(m.curated_synopsis || '').slice(0, 2000),
-
-      m.backdrop === undefined
-        ? null
-        : safeImage(m.backdrop),
-
-      m.cast_members === undefined
-        ? null
-        : JSON.stringify(cleanCast(m.cast_members)),
-
-      req.params.id
-    ]
-  );
-
-  res.json({ ok: true });
-}));
-
-// ========================================
-// DELETE MOVIES
-// ========================================
-
-app.post('/api/movies/delete', guard(auth, admin), wrap(async (req, res) => {
-  const ids = (req.body.ids || []).map(Number);
-
-  for (const t of ['watchlist', 'reviews']) {
-    await db.query(
-      `DELETE FROM ${t} WHERE movie_id = ANY($1::int[])`,
-      [ids]
-    );
-  }
-
-  await db.query(
-    'DELETE FROM movies WHERE id = ANY($1::int[])',
-    [ids]
-  );
-
-  res.json({ ok: true });
-}));
-
-// ========================================
-// IMAGE AND CAST HELPERS
-// ========================================
-
 const safeImage = value => {
   try {
     const url = new URL(String(value || ''));
-
-    return url.protocol === 'https:'
-      ? url.href
-      : '';
+    return url.protocol === 'https:' ? url.href : '';
   } catch {
     return '';
   }
@@ -309,15 +371,83 @@ const cleanCast = value =>
     }))
     .filter(p => p.name);
 
-const clean = s =>
-  (s || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&#39;/g, "'")
-    .replace(/&quot;/g, '"');
+app.put('/api/movies/:id', auth, admin, wrap(async (req, res) => {
+  const m = req.body;
 
-// ========================================
+  await db.query(
+    `UPDATE movies SET
+       title=$1,
+       genre=$2,
+       year=$3,
+       synopsis=$4,
+       poster=$5,
+       is_chidi_dike=$6,
+       curated_synopsis=COALESCE($7,curated_synopsis),
+       backdrop=COALESCE($8,backdrop),
+       cast_members=COALESCE($9::jsonb,cast_members)
+     WHERE id=$10`,
+    [
+      m.title,
+      m.genre,
+      m.year || null,
+      m.synopsis,
+      m.poster,
+      !!m.is_chidi_dike,
+      m.curated_synopsis === undefined
+        ? null
+        : String(m.curated_synopsis || '').slice(0, 2000),
+      m.backdrop === undefined
+        ? null
+        : safeImage(m.backdrop),
+      m.cast_members === undefined
+        ? null
+        : JSON.stringify(cleanCast(m.cast_members)),
+      req.params.id
+    ]
+  );
+
+  res.json({ ok: true });
+}));
+
+app.post('/api/movies/delete', auth, admin, wrap(async (req, res) => {
+  const ids = (req.body.ids || []).map(Number);
+
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    for (const t of ['watchlist', 'reviews']) {
+      await client.query(
+        `DELETE FROM ${t} WHERE movie_id=ANY($1::int[])`,
+        [ids]
+      );
+    }
+
+    await client.query(
+      'DELETE FROM movies WHERE id=ANY($1::int[])',
+      [ids]
+    );
+
+    await client.query('COMMIT');
+
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+
+  } finally {
+    client.release();
+  }
+
+  res.json({ ok: true });
+}));
+
 // YOUTUBE API
-// ========================================
+
+const clean = s => (s || '')
+  .replace(/&amp;/g, '&')
+  .replace(/&#39;/g, "'")
+  .replace(/&quot;/g, '"');
 
 const youtube = async (path, params) => {
   const r = await fetch(
@@ -325,16 +455,16 @@ const youtube = async (path, params) => {
     new URLSearchParams({
       ...params,
       key: process.env.YOUTUBE_API_KEY
-    })
+    }),
+    { signal: AbortSignal.timeout(15000) }
   );
 
   return r.json();
 };
 
-const videoId = url =>
-  (url || '').match(
-    /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
-  )?.[1];
+const videoId = url => (url || '').match(
+  /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
+)?.[1];
 
 const batches = (values, n = 50) =>
   Array.from(
@@ -342,13 +472,7 @@ const batches = (values, n = 50) =>
     (_, i) => values.slice(i * n, (i + 1) * n)
   );
 
-// ========================================
-// REAL NOLLYWOOD CHANNEL ICONS
-// ========================================
-
-// Metadata is retrieved directly from YouTube.
-// No generated logos or text-based icons.
-// Cache reduces repeated YouTube API requests.
+// REAL CHANNEL ICONS AND YOUTUBE VIEW COUNTS
 
 let catalogueCache = {
   signature: '',
@@ -365,9 +489,7 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
 
   const { rows } = await db.query(
     `SELECT id,video_url
-     FROM movies
-     ORDER BY id DESC
-     LIMIT 1000`
+     FROM movies ORDER BY id DESC LIMIT 1000`
   );
 
   const signature = rows
@@ -378,9 +500,7 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
     catalogueCache.signature === signature &&
     Date.now() < catalogueCache.until
   ) {
-    return res.json({
-      movies: catalogueCache.movies
-    });
+    return res.json({ movies: catalogueCache.movies });
   }
 
   if (!cataloguePending) {
@@ -388,33 +508,30 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
       try {
         const ids = [
           ...new Set(
-            rows
-              .map(m => videoId(m.video_url))
-              .filter(Boolean)
+            rows.map(m => videoId(m.video_url)).filter(Boolean)
           )
         ];
 
         const videos = new Map();
         const channels = new Map();
 
-        // Identify the original YouTube channels.
-
         for (const batch of batches(ids)) {
           const data = await youtube('videos', {
-            part: 'snippet',
+            part: 'snippet,statistics',
             id: batch.join(',')
           });
 
           if (data.error) {
-            throw new Error(data.error.message);
+            throw new Error('YouTube video metadata unavailable');
           }
 
           for (const v of data.items || []) {
-            videos.set(v.id, v.snippet);
+            videos.set(v.id, {
+              ...v.snippet,
+              viewCount: v.statistics?.viewCount ?? null
+            });
           }
         }
-
-        // Retrieve unique channel IDs.
 
         const channelIds = [
           ...new Set(
@@ -424,8 +541,6 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
           )
         ];
 
-        // Retrieve genuine channel profile images.
-
         for (const batch of batches(channelIds)) {
           const data = await youtube('channels', {
             part: 'snippet',
@@ -433,7 +548,7 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
           });
 
           if (data.error) {
-            throw new Error(data.error.message);
+            throw new Error('YouTube channel metadata unavailable');
           }
 
           for (const c of data.items || []) {
@@ -452,19 +567,15 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
 
           movies[m.id] = {
             channel_id: v.channelId,
-
-            channel_name:
-              c?.title || v.channelTitle,
-
+            channel_name: c?.title || v.channelTitle,
             channel_icon:
               c?.thumbnails?.high?.url ||
               c?.thumbnails?.medium?.url ||
               c?.thumbnails?.default?.url ||
-              ''
+              '',
+            youtube_views: v.viewCount
           };
         }
-
-        // Cache successful requests for six hours.
 
         catalogueCache = {
           signature,
@@ -473,12 +584,7 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
         };
 
       } catch (e) {
-        console.error(
-          'Channel metadata unavailable:',
-          e.message
-        );
-
-        // Retry failed requests after ten minutes.
+        console.error('Catalogue metadata unavailable');
 
         catalogueCache = {
           signature,
@@ -497,16 +603,12 @@ app.get('/api/catalogue-meta', wrap(async (req, res) => {
     });
   }
 
-  res.json({
-    movies: await cataloguePending
-  });
+  res.json({ movies: await cataloguePending });
 }));
 
-// ========================================
 // ADMIN YOUTUBE SEARCH
-// ========================================
 
-app.get('/api/admin/youtube', guard(auth, admin), wrap(async (req, res) => {
+app.get('/api/admin/youtube', auth, admin, wrap(async (req, res) => {
   const data = await youtube('search', {
     part: 'snippet',
     q: req.query.q || '',
@@ -514,10 +616,7 @@ app.get('/api/admin/youtube', guard(auth, admin), wrap(async (req, res) => {
     videoEmbeddable: 'true',
     videoDuration: 'long',
     maxResults: 50,
-
-    ...(req.query.page && {
-      pageToken: req.query.page
-    })
+    ...(req.query.page && { pageToken: req.query.page })
   });
 
   if (data.error) {
@@ -528,14 +627,11 @@ app.get('/api/admin/youtube', guard(auth, admin), wrap(async (req, res) => {
 
   res.json({
     next: data.nextPageToken || '',
-
-    items: data.items.map(v => ({
+    items: (data.items || []).map(v => ({
       id: v.id.videoId,
       title: clean(v.snippet.title),
       channel: v.snippet.channelTitle,
-      year: Number(
-        v.snippet.publishedAt.slice(0, 4)
-      ),
+      year: Number(v.snippet.publishedAt.slice(0, 4)),
       synopsis: clean(v.snippet.description),
       poster: (
         v.snippet.thumbnails.high ||
@@ -545,13 +641,11 @@ app.get('/api/admin/youtube', guard(auth, admin), wrap(async (req, res) => {
   });
 }));
 
-// ========================================
-// MOVIE COMMENTS
-// ========================================
+// COMMENTS
 
 app.get('/api/movies/:id/comments', wrap(async (req, res) => {
   const { rows } = await db.query(
-    `SELECT u.name, r.comment
+    `SELECT u.name,r.comment
      FROM reviews r
      JOIN users u ON u.id=r.user_id
      WHERE r.movie_id=$1
@@ -564,45 +658,38 @@ app.get('/api/movies/:id/comments', wrap(async (req, res) => {
     [req.params.id]
   );
 
-  const vid = (
-    m.rows[0]?.video_url || ''
-  ).match(
-    /(?:youtu\.be\/|v=)([\w-]{11})/
-  )?.[1];
-
+  const vid = videoId(m.rows[0]?.video_url);
   let yt = [];
 
   if (vid && process.env.YOUTUBE_API_KEY) {
-    const data = await youtube('commentThreads', {
-      part: 'snippet',
-      videoId: vid,
-      maxResults: 15,
-      order: 'relevance',
-      textFormat: 'plainText'
-    });
+    try {
+      const data = await youtube('commentThreads', {
+        part: 'snippet',
+        videoId: vid,
+        maxResults: 15,
+        order: 'relevance',
+        textFormat: 'plainText'
+      });
 
-    yt = (data.items || []).map(c => {
-      const s = c.snippet.topLevelComment.snippet;
+      yt = (data.items || []).map(c => {
+        const s = c.snippet.topLevelComment.snippet;
 
-      return {
-        name: s.authorDisplayName,
-        comment: s.textDisplay
-      };
-    });
+        return {
+          name: s.authorDisplayName,
+          comment: s.textDisplay
+        };
+      });
+
+    } catch {
+      console.error('YouTube comments unavailable');
+    }
   }
 
-  res.json({
-    site: rows,
-    youtube: yt
-  });
+  res.json({ site: rows, youtube: yt });
 }));
 
-// ========================================
-// POST WEBSITE COMMENTS
-// ========================================
-
-app.post('/api/movies/:id/comments', guard(auth), wrap(async (req, res) => {
-  const comment = (req.body.comment || '')
+app.post('/api/movies/:id/comments', auth, wrap(async (req, res) => {
+  const comment = String(req.body.comment || '')
     .trim()
     .slice(0, 500);
 
@@ -619,21 +706,15 @@ app.post('/api/movies/:id/comments', guard(auth), wrap(async (req, res) => {
   ];
 
   const u = await db.query(
-    `UPDATE reviews
-     SET comment=$3
+    `UPDATE reviews SET comment=$3
      WHERE user_id=$1 AND movie_id=$2`,
     values
   );
 
   if (!u.rowCount) {
     await db.query(
-      `INSERT INTO reviews(
-        user_id,
-        movie_id,
-        rating,
-        comment
-      )
-      VALUES($1,$2,5,$3)`,
+      `INSERT INTO reviews(user_id,movie_id,rating,comment)
+       VALUES($1,$2,5,$3)`,
       values
     );
   }
@@ -641,11 +722,7 @@ app.post('/api/movies/:id/comments', guard(auth), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ========================================
-// START SERVER
-// ========================================
-
 app.listen(
   process.env.PORT || 5000,
-  () => console.log('Server running')
+  () => console.log('NollyMovies server running')
 );

@@ -122,9 +122,9 @@ export default function Admin({user}) {
           'Requests',
           'SEO',
           'Advertisements',
-          ...(role === 'superadmin'
-            ? ['Email','AI Integrations']
-            : [])
+         ...(role === 'superadmin'
+  ? ['Visitors & Security','Email','AI Integrations']
+  : [])
         ]
       : [];
 

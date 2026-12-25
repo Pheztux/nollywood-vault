@@ -1,4 +1,4 @@
-
+import CampaignLinkGenerator from './CampaignLinkGenerator.jsx';
 import {useEffect,useState} from 'react';
 import {call} from '../api.js';
 
@@ -420,8 +420,10 @@ export default function AudiencePanel({days=30}) {
         ]}
       />
 
-      <Report
-        title="Marketing campaigns"
+      <CampaignLinkGenerator/>
+
+<Report
+  title="Marketing campaigns"
         rows={data.campaigns || []}
         file="nollymovies-marketing-campaigns"
         columns={[

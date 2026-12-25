@@ -1,5 +1,6 @@
 import AudiencePanel from './integrations/AudiencePanel.jsx';
 import VisitorsPanel from './integrations/VisitorsPanel.jsx';
+import CampaignLinkGenerator from './integrations/CampaignLinkGenerator.jsx';
 import IntegrationsPanel from './integrations/IntegrationsPanel.jsx';
 import { useEffect, useState } from 'react';
 import { call } from './api.js';

@@ -17,7 +17,6 @@ try {
 
 const app = express();
 const google = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-
 const HOST = 'nollywood-vault-client.vercel.app';
 const ORIGIN = `https://${HOST}`;
 
@@ -30,7 +29,6 @@ const wrap = fn => (req, res, next) =>
     .then(() => fn(req, res, next))
     .catch(e => {
       console.error('Request failed:', e.code || e.name);
-
       res.status(500).json({
         error: 'Something went wrong. Please try again.'
       });
@@ -41,28 +39,20 @@ const text = (v, max = 500) =>
 
 const integer = v => {
   const n = Number(v);
-
-  return Number.isSafeInteger(n) && n > 0
-    ? n
-    : null;
+  return Number.isSafeInteger(n) && n > 0 &&
+    n <= 2147483647 ? n : null;
 };
 
 const safeImage = value => {
   try {
     const u = new URL(value);
-
     return u.protocol === 'https:' ? u.href : '';
   } catch {
     return '';
   }
 };
 
-// ========================================
-// ADVANCED ACCOUNT MANAGEMENT
-// ========================================
-
 const {
-  isAdmin,
   publicUser,
   session,
   getUser,
@@ -81,8 +71,10 @@ const auth = wrap(async (req, res, next) => {
   next();
 });
 
-// Install account management and notification routes
-// before the remaining application routes.
+const manager = (req, res, next) =>
+  ['admin', 'superadmin'].includes(publicUser(req.user).role)
+    ? next()
+    : res.status(403).json({ error: 'Administrator only' });
 
 accounts.install(app, auth);
 
@@ -91,17 +83,12 @@ async function transaction(fn) {
 
   try {
     await client.query('BEGIN');
-
     const result = await fn(client);
-
     await client.query('COMMIT');
-
     return result;
-
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
-
   } finally {
     client.release();
   }
@@ -111,9 +98,7 @@ app.get('/', (req, res) =>
   res.send('NollyMovies API running')
 );
 
-// ========================================
 // GOOGLE AUTHENTICATION
-// ========================================
 
 app.post('/api/auth/google', wrap(async (req, res) => {
   const { credential, captchaToken } = req.body;
@@ -136,28 +121,26 @@ app.post('/api/auth/google', wrap(async (req, res) => {
     captchaToken.length > 2048
   ) {
     return res.status(400).json({
-      error: 'Complete the security verification first'
+      error: 'Complete security verification first'
     });
   }
 
-  const verification = await fetch(
+  const response = await fetch(
     'https://challenges.cloudflare.com/turnstile/v0/siteverify',
     {
       method: 'POST',
-
       body: new URLSearchParams({
         secret: process.env.TURNSTILE_SECRET_KEY,
         response: captchaToken
       }),
-
       signal: AbortSignal.timeout(10000)
     }
   );
 
-  const captcha = await verification.json();
+  const captcha = await response.json();
 
   if (
-    !verification.ok ||
+    !response.ok ||
     !captcha.success ||
     captcha.hostname !== HOST ||
     captcha.action !== 'google_login'
@@ -196,8 +179,7 @@ app.post('/api/auth/google', wrap(async (req, res) => {
   const email = profile.email.trim().toLowerCase();
 
   const name = text(
-    profile.name || email.split('@')[0],
-    100
+    profile.name || email.split('@')[0], 100
   );
 
   const authoritative =
@@ -259,57 +241,36 @@ app.post('/api/auth/google', wrap(async (req, res) => {
            google_email_authoritative=$2,
            last_active_at=NOW()
          WHERE id=$3 RETURNING *`,
-        [
-          profile.sub,
-          authoritative,
-          old.id
-        ]
+        [profile.sub, authoritative, old.id]
       );
 
       return { user: updated.rows[0] };
     }
 
     const password = await bcrypt.hash(
-      randomBytes(32).toString('hex'),
-      10
+      randomBytes(32).toString('hex'), 10
     );
 
     const inserted = await client.query(
       `INSERT INTO users(
-         name,
-         email,
-         password_hash,
-         google_sub,
+         name,email,password_hash,google_sub,
          google_email_authoritative,
-         created_at,
-         last_active_at
+         created_at,last_active_at
        )
        VALUES($1,$2,$3,$4,$5,NOW(),NOW())
        RETURNING *`,
-      [
-        name,
-        email,
-        password,
-        profile.sub,
-        authoritative
-      ]
+      [name, email, password, profile.sub, authoritative]
     );
 
     return { user: inserted.rows[0] };
   });
 
   if (result.error) {
-    return res.status(409).json({
-      error: result.error
-    });
+    return res.status(409).json({ error: result.error });
   }
 
-  // Check account restrictions and verification status
-  // before issuing a new login session.
-
   const checked = await accounts.finishLogin(
-    result.user,
-    profile
+    result.user, profile
   );
 
   if (checked.error) {
@@ -336,15 +297,12 @@ app.get('/api/me', auth, wrap(async (req, res) => {
   res.json(publicUser(req.user));
 }));
 
-// ========================================
-// COLLECTION MANAGEMENT
-// ========================================
+// COLLECTIONS
 
 app.get('/api/collections', wrap(async (req, res) => {
   const { rows } = await db.query(
     `SELECT * FROM collections
-     WHERE is_visible=TRUE
-     ORDER BY sort_order,id`
+     WHERE is_visible=TRUE ORDER BY sort_order,id`
   );
 
   res.json(rows);
@@ -353,13 +311,11 @@ app.get('/api/collections', wrap(async (req, res) => {
 app.get('/api/admin/collections', auth, admin,
   wrap(async (req, res) => {
     const { rows } = await db.query(
-      `SELECT c.*,
-        COUNT(mc.movie_id)::int AS movie_count
+      `SELECT c.*,COUNT(mc.movie_id)::int AS movie_count
        FROM collections c
        LEFT JOIN movie_collections mc
          ON mc.collection_id=c.id
-       GROUP BY c.id
-       ORDER BY c.sort_order,c.id`
+       GROUP BY c.id ORDER BY c.sort_order,c.id`
     );
 
     res.json(rows);
@@ -383,10 +339,8 @@ app.post('/api/admin/collections', auth, admin,
     const { rows } = await db.query(
       `INSERT INTO collections(
          name,slug,accent_color,sort_order
-       )
-       VALUES($1,$2,'#ff9d21',100)
-       ON CONFLICT DO NOTHING
-       RETURNING *`,
+       ) VALUES($1,$2,'#ff9d21',100)
+       ON CONFLICT DO NOTHING RETURNING *`,
       [name, slug]
     );
 
@@ -404,23 +358,19 @@ app.put('/api/admin/collections/:id', auth, admin,
   wrap(async (req, res) => {
     const c = req.body;
 
-    const accent = /^#[0-9a-f]{6}$/i.test(c.accent_color)
-      ? c.accent_color
-      : '#ff9d21';
-
     if (!text(c.name, 100)) {
       return res.status(400).json({
         error: 'Collection name is required'
       });
     }
 
+    const accent = /^#[0-9a-f]{6}$/i.test(c.accent_color)
+      ? c.accent_color : '#ff9d21';
+
     await db.query(
       `UPDATE collections SET
-         name=$1,
-         image_url=$2,
-         accent_color=$3,
-         sort_order=$4,
-         is_visible=$5
+         name=$1,image_url=$2,accent_color=$3,
+         sort_order=$4,is_visible=$5
        WHERE id=$6`,
       [
         text(c.name, 100),
@@ -438,12 +388,12 @@ app.put('/api/admin/collections/:id', auth, admin,
 
 app.delete('/api/admin/collections/:id', auth, admin,
   wrap(async (req, res) => {
-    const c = await db.query(
+    const { rows } = await db.query(
       'SELECT slug FROM collections WHERE id=$1',
       [req.params.id]
     );
 
-    if (c.rows[0]?.slug === 'chidi-dike') {
+    if (rows[0]?.slug === 'chidi-dike') {
       return res.status(400).json({
         error: 'The main Chidi Dike collection cannot be deleted'
       });
@@ -458,16 +408,10 @@ app.delete('/api/admin/collections/:id', auth, admin,
   })
 );
 
-async function assignCollections(
-  client,
-  movieId,
-  ids,
-  replace
-) {
+async function assignCollections(client, movieId, ids, replace) {
   const valid = [...new Set(
     (Array.isArray(ids) ? ids : [])
-      .map(integer)
-      .filter(Boolean)
+      .map(integer).filter(Boolean)
   )].slice(0, 100);
 
   if (replace) {
@@ -478,9 +422,7 @@ async function assignCollections(
   }
 
   await client.query(
-    `INSERT INTO movie_collections(
-       movie_id,collection_id
-     )
+    `INSERT INTO movie_collections(movie_id,collection_id)
      SELECT $1,id FROM collections
      WHERE id=ANY($2::int[])
      ON CONFLICT DO NOTHING`,
@@ -492,8 +434,7 @@ async function assignCollections(
        SELECT 1 FROM movie_collections mc
        JOIN collections c ON c.id=mc.collection_id
        WHERE mc.movie_id=$1 AND c.slug='chidi-dike'
-     )
-     WHERE id=$1`,
+     ) WHERE id=$1`,
     [movieId]
   );
 }
@@ -502,17 +443,13 @@ app.post('/api/admin/assign', auth, admin,
   wrap(async (req, res) => {
     const ids = [...new Set(
       (req.body.movie_ids || [])
-        .map(integer)
-        .filter(Boolean)
+        .map(integer).filter(Boolean)
     )].slice(0, 500);
 
     await transaction(async client => {
       for (const id of ids) {
         await assignCollections(
-          client,
-          id,
-          req.body.collection_ids,
-          false
+          client,id,req.body.collection_ids,false
         );
       }
     });
@@ -521,23 +458,17 @@ app.post('/api/admin/assign', auth, admin,
   })
 );
 
-// ========================================
-// MOVIE CATALOGUE
-// ========================================
+// MOVIE LIBRARY
 
 app.get('/api/movies', wrap(async (req, res) => {
   const { rows } = await db.query(
-    `SELECT m.*,
-       COALESCE(
-         (
-           SELECT array_agg(mc.collection_id)
-           FROM movie_collections mc
-           WHERE mc.movie_id=m.id
-         ),
-         ARRAY[]::int[]
-       ) AS collection_ids
-     FROM movies m
-     ORDER BY m.id DESC`
+    `SELECT m.*,COALESCE(
+       (SELECT array_agg(mc.collection_id)
+        FROM movie_collections mc
+        WHERE mc.movie_id=m.id),
+       ARRAY[]::int[]
+     ) AS collection_ids
+     FROM movies m ORDER BY m.id DESC`
   );
 
   res.json(rows);
@@ -557,8 +488,7 @@ app.post('/api/movies/:id/play', wrap(async (req, res) => {
 app.post('/api/movies', auth, admin,
   wrap(async (req, res) => {
     const movies = Array.isArray(req.body.movies)
-      ? req.body.movies.slice(0, 100)
-      : [];
+      ? req.body.movies.slice(0,100) : [];
 
     const result = await transaction(async client => {
       await client.query(
@@ -569,11 +499,9 @@ app.post('/api/movies', auth, admin,
       let existing = 0;
 
       for (const m of movies) {
-        const url = text(m.video_url, 2000);
+        const url = safeImage(m.video_url);
 
-        if (!text(m.title, 300) || !safeImage(url)) {
-          continue;
-        }
+        if (!text(m.title,300) || !url) continue;
 
         const found = await client.query(
           'SELECT id FROM movies WHERE video_url=$1 LIMIT 1',
@@ -585,63 +513,44 @@ app.post('/api/movies', auth, admin,
         if (!id) {
           const inserted = await client.query(
             `INSERT INTO movies(
-               title,
-               year,
-               genre,
-               poster,
-               video_url,
-               synopsis,
-               is_chidi_dike,
-               is_trending,
-               trending_score,
-               channel_id,
-               channel_name,
+               title,year,genre,poster,video_url,
+               synopsis,is_chidi_dike,is_trending,
+               trending_score,channel_id,channel_name,
                channel_icon
              )
-             VALUES(
-               $1,$2,$3,$4,$5,$6,false,true,0,$7,$8,$9
-             )
+             VALUES($1,$2,$3,$4,$5,$6,false,true,0,$7,$8,$9)
              RETURNING id`,
             [
-              text(m.title, 300),
+              text(m.title,300),
               integer(m.year),
-              text(m.genre, 50) || 'Drama',
+              text(m.genre,50) || 'Drama',
               safeImage(m.poster),
               url,
-              text(m.synopsis, 10000),
-              text(m.channel_id, 100),
-              text(m.channel_name || m.channel, 200),
+              text(m.synopsis,10000),
+              text(m.channel_id,100),
+              text(m.channel_name || m.channel,200),
               safeImage(m.channel_icon)
             ]
           );
 
           id = inserted.rows[0].id;
           added++;
-
         } else {
           existing++;
         }
 
         const ids = Array.isArray(m.collection_ids)
-          ? [...m.collection_ids]
-          : [];
+          ? [...m.collection_ids] : [];
 
         if (m.is_chidi_dike) {
           const chidi = await client.query(
             "SELECT id FROM collections WHERE slug='chidi-dike'"
           );
 
-          if (chidi.rows[0]) {
-            ids.push(chidi.rows[0].id);
-          }
+          if (chidi.rows[0]) ids.push(chidi.rows[0].id);
         }
 
-        await assignCollections(
-          client,
-          id,
-          ids,
-          false
-        );
+        await assignCollections(client,id,ids,false);
       }
 
       return { added, existing };
@@ -653,10 +562,10 @@ app.post('/api/movies', auth, admin,
 
 const cleanCast = value =>
   (Array.isArray(value) ? value : [])
-    .slice(0, 12)
+    .slice(0,12)
     .map(p => ({
-      name: text(p?.name, 100),
-      role: text(p?.role, 100),
+      name: text(p?.name,100),
+      role: text(p?.role,100),
       image: safeImage(p?.image)
     }))
     .filter(p => p.name);
@@ -668,31 +577,24 @@ app.put('/api/movies/:id', auth, admin,
     await transaction(async client => {
       await client.query(
         `UPDATE movies SET
-           title=$1,
-           genre=$2,
-           year=$3,
-           synopsis=$4,
-           poster=$5,
-           curated_synopsis=$6,
-           backdrop=$7,
-           cast_members=$8::jsonb,
-           seo_title=$9,
-           seo_description=$10,
-           seo_keywords=$11,
-           seo_image=$12
+           title=$1,genre=$2,year=$3,synopsis=$4,
+           poster=$5,curated_synopsis=$6,
+           backdrop=$7,cast_members=$8::jsonb,
+           seo_title=$9,seo_description=$10,
+           seo_keywords=$11,seo_image=$12
          WHERE id=$13`,
         [
-          text(m.title, 300),
-          text(m.genre, 50),
+          text(m.title,300),
+          text(m.genre,50),
           integer(m.year),
-          text(m.synopsis, 10000),
+          text(m.synopsis,10000),
           safeImage(m.poster),
-          text(m.curated_synopsis, 2000),
+          text(m.curated_synopsis,2000),
           safeImage(m.backdrop),
           JSON.stringify(cleanCast(m.cast_members)),
-          text(m.seo_title, 120),
-          text(m.seo_description, 320),
-          text(m.seo_keywords, 500),
+          text(m.seo_title,120),
+          text(m.seo_description,320),
+          text(m.seo_keywords,500),
           safeImage(m.seo_image),
           req.params.id
         ]
@@ -700,10 +602,7 @@ app.put('/api/movies/:id', auth, admin,
 
       if (Array.isArray(m.collection_ids)) {
         await assignCollections(
-          client,
-          req.params.id,
-          m.collection_ids,
-          true
+          client,req.params.id,m.collection_ids,true
         );
       }
     });
@@ -712,14 +611,13 @@ app.put('/api/movies/:id', auth, admin,
   })
 );
 
-app.post('/api/movies/delete', auth, admin,
+app.post('/api/movies/delete', auth, manager,
   wrap(async (req, res) => {
     const ids = (req.body.ids || [])
-      .map(integer)
-      .filter(Boolean);
+      .map(integer).filter(Boolean);
 
     await transaction(async client => {
-      for (const table of ['watchlist', 'reviews']) {
+      for (const table of ['watchlist','reviews']) {
         await client.query(
           `DELETE FROM ${table}
            WHERE movie_id=ANY($1::int[])`,
@@ -737,35 +635,31 @@ app.post('/api/movies/delete', auth, admin,
   })
 );
 
-// ========================================
-// YOUTUBE SEARCH AND SOURCE FILTERING
-// ========================================
+// YOUTUBE API
 
 const clean = s => (s || '')
-  .replace(/&amp;/g, '&')
-  .replace(/&#39;/g, "'")
-  .replace(/&quot;/g, '"');
+  .replace(/&amp;/g,'&')
+  .replace(/&#39;/g,"'")
+  .replace(/&quot;/g,'"');
 
-const youtube = async (path, params) => {
-  const r = await fetch(
+async function youtube(path, params) {
+  const response = await fetch(
     `https://www.googleapis.com/youtube/v3/${path}?` +
     new URLSearchParams({
       ...params,
       key: process.env.YOUTUBE_API_KEY
     }),
-    {
-      signal: AbortSignal.timeout(15000)
-    }
+    { signal: AbortSignal.timeout(15000) }
   );
 
-  const data = await r.json();
+  const data = await response.json();
 
-  if (!r.ok || data.error) {
+  if (!response.ok || data.error) {
     throw new Error('YouTube API request failed');
   }
 
   return data;
-};
+}
 
 const videoId = url => (url || '').match(
   /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
@@ -774,58 +668,52 @@ const videoId = url => (url || '').match(
 const batches = (values, n = 50) =>
   Array.from(
     { length: Math.ceil(values.length / n) },
-    (_, i) => values.slice(i * n, (i + 1) * n)
+    (_,i) => values.slice(i*n,(i+1)*n)
   );
 
 app.get('/api/admin/youtube/channels', auth, admin,
   wrap(async (req, res) => {
-    const q = text(req.query.q, 200);
+    const q = text(req.query.q,200);
 
     if (!q) return res.json([]);
 
-    const data = await youtube('search', {
-      part: 'snippet',
-      type: 'channel',
+    const data = await youtube('search',{
+      part:'snippet',
+      type:'channel',
       q,
-      maxResults: 15
+      maxResults:15
     });
 
     res.json((data.items || []).map(c => ({
-      id: c.id.channelId,
-      name: clean(c.snippet.title),
-
+      id:c.id.channelId,
+      name:clean(c.snippet.title),
       icon:
         c.snippet.thumbnails?.medium?.url ||
-        c.snippet.thumbnails?.default?.url ||
-        ''
+        c.snippet.thumbnails?.default?.url || ''
     })));
   })
 );
 
 app.get('/api/admin/youtube', auth, admin,
-  wrap(async (req, res) => {
-    const channel = text(req.query.channelId, 100);
+  wrap(async (req,res) => {
+    const channel = text(req.query.channelId,100);
 
     if (channel && !/^UC[\w-]{22}$/.test(channel)) {
       return res.status(400).json({
-        error: 'Invalid YouTube channel ID'
+        error:'Invalid YouTube channel ID'
       });
     }
 
-    const data = await youtube('search', {
-      part: 'snippet',
-      q: text(req.query.q, 200),
-      type: 'video',
-      videoEmbeddable: 'true',
-      videoDuration: 'long',
-      maxResults: 50,
-
-      ...(channel && {
-        channelId: channel
-      }),
-
+    const data = await youtube('search',{
+      part:'snippet',
+      q:text(req.query.q,200),
+      type:'video',
+      videoEmbeddable:'true',
+      videoDuration:'long',
+      maxResults:50,
+      ...(channel && {channelId:channel}),
       ...(req.query.page && {
-        pageToken: text(req.query.page, 500)
+        pageToken:text(req.query.page,500)
       })
     });
 
@@ -839,304 +727,247 @@ app.get('/api/admin/youtube', auth, admin,
 
     if (channelIds.length) {
       try {
-        const details = await youtube('channels', {
-          part: 'snippet',
-          id: channelIds.join(',')
+        const details = await youtube('channels',{
+          part:'snippet',
+          id:channelIds.join(',')
         });
 
         for (const c of details.items || []) {
-          icons.set(
-            c.id,
+          icons.set(c.id,
             c.snippet.thumbnails?.high?.url ||
-            c.snippet.thumbnails?.default?.url ||
-            ''
+            c.snippet.thumbnails?.default?.url || ''
           );
         }
-
       } catch {}
     }
 
     res.json({
-      next: data.nextPageToken || '',
-
-      items: (data.items || []).map(v => ({
-        id: v.id.videoId,
-        title: clean(v.snippet.title),
-        channel: v.snippet.channelTitle,
-        channel_id: v.snippet.channelId,
-        channel_name: v.snippet.channelTitle,
-        channel_icon:
-          icons.get(v.snippet.channelId) || '',
-
-        year: Number(
-          v.snippet.publishedAt.slice(0, 4)
-        ),
-
-        synopsis: clean(v.snippet.description),
-
+      next:data.nextPageToken || '',
+      items:(data.items || []).map(v => ({
+        id:v.id.videoId,
+        title:clean(v.snippet.title),
+        channel:v.snippet.channelTitle,
+        channel_id:v.snippet.channelId,
+        channel_name:v.snippet.channelTitle,
+        channel_icon:icons.get(v.snippet.channelId) || '',
+        year:Number(v.snippet.publishedAt.slice(0,4)),
+        synopsis:clean(v.snippet.description),
         poster:
           v.snippet.thumbnails?.high?.url ||
-          v.snippet.thumbnails?.default?.url ||
-          ''
+          v.snippet.thumbnails?.default?.url || ''
       }))
     });
   })
 );
 
-// ========================================
-// CHANNEL ICONS AND YOUTUBE VIEW COUNTS
-// ========================================
+// CHANNEL ICONS AND VIEW COUNTS
 
 let catalogueCache = {
-  signature: '',
-  until: 0,
-  movies: {}
+  signature:'',
+  until:0,
+  movies:{}
 };
 
 let cataloguePending = null;
 
-app.get('/api/catalogue-meta', wrap(async (req, res) => {
+app.get('/api/catalogue-meta', wrap(async (req,res) => {
   if (!process.env.YOUTUBE_API_KEY) {
-    return res.json({ movies: {} });
+    return res.json({ movies:{} });
   }
 
   const { rows } = await db.query(
-    `SELECT id,video_url
-     FROM movies
-     ORDER BY id DESC
-     LIMIT 1000`
+    'SELECT id,video_url FROM movies ORDER BY id DESC LIMIT 1000'
   );
 
-  const signature = rows
-    .map(m => `${m.id}:${m.video_url}`)
-    .join('|');
+  const signature = rows.map(
+    m => `${m.id}:${m.video_url}`
+  ).join('|');
 
   if (
     catalogueCache.signature === signature &&
     Date.now() < catalogueCache.until
   ) {
-    return res.json({
-      movies: catalogueCache.movies
-    });
+    return res.json({movies:catalogueCache.movies});
   }
 
   if (!cataloguePending) {
     cataloguePending = (async () => {
       try {
         const ids = [...new Set(
-          rows
-            .map(m => videoId(m.video_url))
-            .filter(Boolean)
+          rows.map(m => videoId(m.video_url)).filter(Boolean)
         )];
 
         const videos = new Map();
         const channels = new Map();
 
         for (const batch of batches(ids)) {
-          const data = await youtube('videos', {
-            part: 'snippet,statistics',
-            id: batch.join(',')
+          const data = await youtube('videos',{
+            part:'snippet,statistics',
+            id:batch.join(',')
           });
 
           for (const v of data.items || []) {
-            videos.set(v.id, {
+            videos.set(v.id,{
               ...v.snippet,
-              views: v.statistics?.viewCount ?? null
+              views:v.statistics?.viewCount ?? null
             });
           }
         }
 
         const channelIds = [...new Set(
           [...videos.values()]
-            .map(v => v.channelId)
-            .filter(Boolean)
+            .map(v => v.channelId).filter(Boolean)
         )];
 
         for (const batch of batches(channelIds)) {
-          const data = await youtube('channels', {
-            part: 'snippet',
-            id: batch.join(',')
+          const data = await youtube('channels',{
+            part:'snippet',
+            id:batch.join(',')
           });
 
           for (const c of data.items || []) {
-            channels.set(c.id, c.snippet);
+            channels.set(c.id,c.snippet);
           }
         }
 
         const movies = {};
 
         for (const m of rows) {
-          const v = videos.get(
-            videoId(m.video_url)
-          );
+          const v = videos.get(videoId(m.video_url));
 
           if (!v) continue;
 
           const c = channels.get(v.channelId);
 
           movies[m.id] = {
-            channel_id: v.channelId,
-
-            channel_name:
-              c?.title || v.channelTitle,
-
+            channel_id:v.channelId,
+            channel_name:c?.title || v.channelTitle,
             channel_icon:
               c?.thumbnails?.high?.url ||
               c?.thumbnails?.medium?.url ||
-              c?.thumbnails?.default?.url ||
-              '',
-
-            youtube_views: v.views
+              c?.thumbnails?.default?.url || '',
+            youtube_views:v.views
           };
         }
 
         catalogueCache = {
           signature,
-          until: Date.now() + 21600000,
+          until:Date.now()+21600000,
           movies
         };
-
       } catch {
         catalogueCache = {
           signature,
-          until: Date.now() + 600000,
-
-          movies:
-            catalogueCache.signature === signature
-              ? catalogueCache.movies
-              : {}
+          until:Date.now()+600000,
+          movies:catalogueCache.signature === signature
+            ? catalogueCache.movies : {}
         };
       }
 
       return catalogueCache.movies;
-
     })().finally(() => {
       cataloguePending = null;
     });
   }
 
-  res.json({
-    movies: await cataloguePending
-  });
+  res.json({movies:await cataloguePending});
 }));
 
-// ========================================
 // COMMENTS
-// ========================================
 
-app.get('/api/movies/:id/comments',
-  wrap(async (req, res) => {
-    const { rows } = await db.query(
-      `SELECT u.name,r.comment
-       FROM reviews r
-       JOIN users u ON u.id=r.user_id
-       WHERE r.movie_id=$1
-       ORDER BY r.created_at DESC`,
-      [req.params.id]
-    );
+app.get('/api/movies/:id/comments',wrap(async (req,res) => {
+  const { rows } = await db.query(
+    `SELECT u.name,r.comment
+     FROM reviews r
+     JOIN users u ON u.id=r.user_id
+     WHERE r.movie_id=$1
+     ORDER BY r.created_at DESC`,
+    [req.params.id]
+  );
 
-    const m = await db.query(
-      'SELECT video_url FROM movies WHERE id=$1',
-      [req.params.id]
-    );
+  const movie = await db.query(
+    'SELECT video_url FROM movies WHERE id=$1',
+    [req.params.id]
+  );
 
-    const vid = videoId(m.rows[0]?.video_url);
+  const vid = videoId(movie.rows[0]?.video_url);
+  let yt = [];
 
-    let yt = [];
+  if (vid && process.env.YOUTUBE_API_KEY) {
+    try {
+      const data = await youtube('commentThreads',{
+        part:'snippet',
+        videoId:vid,
+        maxResults:15,
+        order:'relevance',
+        textFormat:'plainText'
+      });
 
-    if (vid && process.env.YOUTUBE_API_KEY) {
-      try {
-        const data = await youtube('commentThreads', {
-          part: 'snippet',
-          videoId: vid,
-          maxResults: 15,
-          order: 'relevance',
-          textFormat: 'plainText'
-        });
+      yt = (data.items || []).map(c => {
+        const s = c.snippet.topLevelComment.snippet;
+        return {
+          name:s.authorDisplayName,
+          comment:s.textDisplay
+        };
+      });
+    } catch {}
+  }
 
-        yt = (data.items || []).map(c => {
-          const s =
-            c.snippet.topLevelComment.snippet;
+  res.json({site:rows,youtube:yt});
+}));
 
-          return {
-            name: s.authorDisplayName,
-            comment: s.textDisplay
-          };
-        });
-
-      } catch {}
-    }
-
-    res.json({
-      site: rows,
-      youtube: yt
-    });
-  })
-);
-
-app.post('/api/movies/:id/comments', auth,
-  wrap(async (req, res) => {
-    const comment = text(req.body.comment, 500);
+app.post('/api/movies/:id/comments',auth,
+  wrap(async (req,res) => {
+    const comment = text(req.body.comment,500);
 
     if (!comment) {
       return res.status(400).json({
-        error: 'Write something first'
+        error:'Write something first'
       });
     }
 
     const values = [
-      req.user.id,
-      req.params.id,
-      comment
+      req.user.id,req.params.id,comment
     ];
 
-    const u = await db.query(
+    const updated = await db.query(
       `UPDATE reviews SET comment=$3
        WHERE user_id=$1 AND movie_id=$2`,
       values
     );
 
-    if (!u.rowCount) {
+    if (!updated.rowCount) {
       await db.query(
         `INSERT INTO reviews(
            user_id,movie_id,rating,comment
-         )
-         VALUES($1,$2,5,$3)`,
+         ) VALUES($1,$2,5,$3)`,
         values
       );
     }
 
-    res.json({ ok: true });
+    res.json({ok:true});
   })
 );
 
-// ========================================
-// WEBSITE ANALYTICS
-// ========================================
+// ANALYTICS
 
 const uuid = v =>
   typeof v === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 
 const eventTypes = new Set([
-  'page_view',
-  'movie_click',
-  'play_start',
-  'qualified_watch',
-  'watch_time',
-  'share'
+  'page_view','movie_click','play_start',
+  'qualified_watch','watch_time','share'
 ]);
 
 const limits = new Map();
 
-function rateLimit(key, max, windowMs) {
+function rateLimit(key,max,windowMs) {
   const now = Date.now();
 
   if (limits.size > 10000) {
-    for (const [k, v] of limits) {
-      if (v.until < now) {
-        limits.delete(k);
-      }
+    for (const [k,v] of limits) {
+      if (v.until < now) limits.delete(k);
     }
 
     if (limits.size > 10000) return false;
@@ -1145,12 +976,8 @@ function rateLimit(key, max, windowMs) {
   let record = limits.get(key);
 
   if (!record || record.until < now) {
-    record = {
-      count: 0,
-      until: now + windowMs
-    };
-
-    limits.set(key, record);
+    record = {count:0,until:now+windowMs};
+    limits.set(key,record);
   }
 
   record.count++;
@@ -1160,7 +987,7 @@ function rateLimit(key, max, windowMs) {
 
 let lastCleanup = 0;
 
-app.post('/api/analytics', wrap(async (req, res) => {
+app.post('/api/analytics',wrap(async (req,res) => {
   const e = req.body;
 
   if (
@@ -1170,41 +997,34 @@ app.post('/api/analytics', wrap(async (req, res) => {
     !eventTypes.has(e.event_type)
   ) {
     return res.status(400).json({
-      error: 'Invalid analytics event'
+      error:'Invalid analytics event'
     });
   }
 
   const playbackEvent = [
-    'play_start',
-    'qualified_watch',
-    'watch_time'
+    'play_start','qualified_watch','watch_time'
   ].includes(e.event_type);
 
   if (playbackEvent && !uuid(e.playback_id)) {
     return res.status(400).json({
-      error: 'Invalid playback identifier'
+      error:'Invalid playback identifier'
     });
   }
 
   const ip = req.ip || '';
 
   const visitorKey = createHmac(
-    'sha256',
-    process.env.JWT_SECRET
+    'sha256',process.env.JWT_SECRET
   )
-    .update(
-      new Date().toISOString().slice(0, 10) +
-      ':' + ip
-    )
+    .update(new Date().toISOString().slice(0,10)+':'+ip)
     .digest('hex');
 
   if (!rateLimit(
     `analytics:${visitorKey}:${e.session_id}`,
-    120,
-    60000
+    120,60000
   )) {
     return res.status(429).json({
-      error: 'Too many requests'
+      error:'Too many requests'
     });
   }
 
@@ -1213,7 +1033,7 @@ app.post('/api/analytics', wrap(async (req, res) => {
   if (!movieId && e.video_url) {
     const m = await db.query(
       'SELECT id FROM movies WHERE video_url=$1 LIMIT 1',
-      [text(e.video_url, 2000)]
+      [text(e.video_url,2000)]
     );
 
     movieId = m.rows[0]?.id || null;
@@ -1221,30 +1041,21 @@ app.post('/api/analytics', wrap(async (req, res) => {
 
   if (e.event_type !== 'page_view' && !movieId) {
     return res.status(400).json({
-      error: 'Movie required'
+      error:'Movie required'
     });
   }
 
-  if (
-    playbackEvent &&
-    e.event_type !== 'play_start'
-  ) {
+  if (playbackEvent && e.event_type !== 'play_start') {
     const started = await db.query(
       `SELECT 1 FROM analytics_events
-       WHERE playback_id=$1
-       AND session_id=$2
-       AND movie_id=$3
-       AND event_type='play_start'`,
-      [
-        e.playback_id,
-        e.session_id,
-        movieId
-      ]
+       WHERE playback_id=$1 AND session_id=$2
+       AND movie_id=$3 AND event_type='play_start'`,
+      [e.playback_id,e.session_id,movieId]
     );
 
     if (!started.rows.length) {
       return res.status(409).json({
-        error: 'Playback start missing'
+        error:'Playback start missing'
       });
     }
   }
@@ -1252,22 +1063,15 @@ app.post('/api/analytics', wrap(async (req, res) => {
   const ua = req.get('user-agent') || '';
 
   const device =
-    /iPad|Tablet/i.test(ua)
-      ? 'Tablet'
-      : /Android|iPhone|Mobile/i.test(ua)
-        ? 'Mobile'
-        : 'Desktop';
+    /iPad|Tablet/i.test(ua) ? 'Tablet' :
+    /Android|iPhone|Mobile/i.test(ua) ? 'Mobile' :
+    'Desktop';
 
   const browser =
-    /Edg\//.test(ua)
-      ? 'Edge'
-      : /Firefox\//.test(ua)
-        ? 'Firefox'
-        : /Chrome\//.test(ua)
-          ? 'Chrome'
-          : /Safari\//.test(ua)
-            ? 'Safari'
-            : 'Other';
+    /Edg\//.test(ua) ? 'Edge' :
+    /Firefox\//.test(ua) ? 'Firefox' :
+    /Chrome\//.test(ua) ? 'Chrome' :
+    /Safari\//.test(ua) ? 'Safari' : 'Other';
 
   let location;
 
@@ -1275,115 +1079,73 @@ app.post('/api/analytics', wrap(async (req, res) => {
     location = geoip?.lookup(ip);
   } catch {}
 
-  const seconds =
-    e.event_type === 'watch_time'
-      ? Math.max(
-          0,
-          Math.min(
-            60,
-            Math.floor(
-              Number(e.watch_seconds) || 0
-            )
-          )
-        )
-      : 0;
+  const seconds = e.event_type === 'watch_time'
+    ? Math.max(0,Math.min(
+        60,Math.floor(Number(e.watch_seconds)||0)
+      ))
+    : 0;
 
   await db.query(
     `INSERT INTO analytics_events(
-       event_id,
-       session_id,
-       playback_id,
-       movie_id,
-       event_type,
-       watch_seconds,
-       country,
-       city,
-       device,
-       browser,
-       visitor_key
-     )
-     VALUES(
-       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11
-     )
+       event_id,session_id,playback_id,movie_id,
+       event_type,watch_seconds,country,city,
+       device,browser,visitor_key
+     ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      ON CONFLICT DO NOTHING`,
     [
-      e.event_id,
-      e.session_id,
+      e.event_id,e.session_id,
       playbackEvent ? e.playback_id : null,
-      movieId,
-      e.event_type,
-      seconds,
+      movieId,e.event_type,seconds,
       location?.country || 'Unknown',
       location?.city || '',
-      device,
-      browser,
-      visitorKey
+      device,browser,visitorKey
     ]
   );
 
-  if (Date.now() - lastCleanup > 86400000) {
+  if (Date.now()-lastCleanup > 86400000) {
     lastCleanup = Date.now();
 
     db.query(
       `DELETE FROM analytics_events
-       WHERE created_at < NOW() - INTERVAL '90 days'`
+       WHERE created_at < NOW()-INTERVAL '90 days'`
     ).catch(() => {
       lastCleanup = 0;
     });
   }
 
-  res.json({ ok: true });
+  res.json({ok:true});
 }));
 
-// ========================================
-// ADMIN ANALYTICS DASHBOARD
-// ========================================
+// ADMIN DASHBOARD
 
-app.get('/api/admin/analytics', auth, admin,
-  wrap(async (req, res) => {
-    const days = [1, 7, 30, 90].includes(
-      Number(req.query.days)
-    )
-      ? Number(req.query.days)
-      : 30;
+app.get('/api/admin/analytics',auth,manager,
+  wrap(async (req,res) => {
+    const days = [1,7,30,90].includes(Number(req.query.days))
+      ? Number(req.query.days) : 30;
 
-    const since =
-      `NOW() - ($1::int * INTERVAL '1 day')`;
+    const since = `NOW()-($1::int*INTERVAL '1 day')`;
 
     const [
-      overview,
-      daily,
-      movies,
-      countries,
-      devices,
-      browsers,
-      users,
-      requests
+      overview,daily,movies,countries,
+      devices,browsers,users,requests
     ] = await Promise.all([
-
       db.query(
         `SELECT
-           COUNT(DISTINCT session_id)::int AS sessions,
-           COUNT(DISTINCT visitor_key)::int AS visitor_days,
-
-           COUNT(*) FILTER(
-             WHERE event_type='page_view'
-           )::int AS page_views,
-
-           COUNT(*) FILTER(
-             WHERE event_type='movie_click'
-           )::int AS clicks,
-
-           COUNT(*) FILTER(
-             WHERE event_type='play_start'
-           )::int AS starts,
-
-           COUNT(*) FILTER(
-             WHERE event_type='qualified_watch'
-           )::int AS watches,
-
-           COALESCE(SUM(watch_seconds),0)::bigint AS seconds
-
+          COUNT(DISTINCT session_id)::int AS sessions,
+          COUNT(DISTINCT visitor_key)::int AS visitor_days,
+          COUNT(*) FILTER(
+            WHERE event_type='page_view'
+          )::int AS page_views,
+          COUNT(*) FILTER(
+            WHERE event_type='movie_click'
+          )::int AS clicks,
+          COUNT(*) FILTER(
+            WHERE event_type='play_start'
+          )::int AS starts,
+          COUNT(*) FILTER(
+            WHERE event_type='qualified_watch'
+          )::int AS watches,
+          COALESCE(SUM(watch_seconds),0)::bigint AS seconds
          FROM analytics_events
          WHERE created_at >= ${since}`,
         [days]
@@ -1391,55 +1153,38 @@ app.get('/api/admin/analytics', auth, admin,
 
       db.query(
         `SELECT
-           TO_CHAR(
-             created_at AT TIME ZONE 'UTC',
-             'YYYY-MM-DD'
-           ) AS day,
-
+           TO_CHAR(created_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,
            COUNT(*) FILTER(
              WHERE event_type='movie_click'
            )::int AS clicks,
-
            COUNT(*) FILTER(
              WHERE event_type='play_start'
            )::int AS starts,
-
            COUNT(*) FILTER(
              WHERE event_type='qualified_watch'
            )::int AS watches
-
          FROM analytics_events
          WHERE created_at >= ${since}
-         GROUP BY day
-         ORDER BY day`,
+         GROUP BY day ORDER BY day`,
         [days]
       ),
 
       db.query(
         `WITH e AS (
-           SELECT *
-           FROM analytics_events
+           SELECT * FROM analytics_events
            WHERE created_at >= ${since}
          )
-
          SELECT m.id,m.title,m.poster,
-
            COUNT(e.id) FILTER(
              WHERE e.event_type='movie_click'
            )::int AS clicks,
-
            COUNT(e.id) FILTER(
              WHERE e.event_type='play_start'
            )::int AS starts,
-
            COUNT(e.id) FILTER(
              WHERE e.event_type='qualified_watch'
            )::int AS watches,
-
-           COALESCE(
-             SUM(e.watch_seconds),0
-           )::bigint AS seconds,
-
+           COALESCE(SUM(e.watch_seconds),0)::bigint AS seconds,
            COUNT(DISTINCT e.session_id) FILTER(
              WHERE e.event_type='movie_click'
              AND NOT EXISTS(
@@ -1449,107 +1194,78 @@ app.get('/api/admin/analytics', auth, admin,
                AND p.event_type='play_start'
              )
            )::int AS click_without_play
-
-         FROM movies m
-         LEFT JOIN e ON e.movie_id=m.id
+         FROM movies m LEFT JOIN e ON e.movie_id=m.id
          GROUP BY m.id
          ORDER BY watches DESC,starts DESC,clicks DESC`,
         [days]
       ),
 
       db.query(
-        `SELECT
-           country,
-           city,
+        `SELECT country,city,
            COUNT(DISTINCT session_id)::int AS sessions
-
          FROM analytics_events
          WHERE created_at >= ${since}
          GROUP BY country,city
-         ORDER BY sessions DESC
-         LIMIT 50`,
+         ORDER BY sessions DESC LIMIT 50`,
         [days]
       ),
 
       db.query(
-        `SELECT
-           device,
+        `SELECT device,
            COUNT(DISTINCT session_id)::int AS sessions
-
          FROM analytics_events
          WHERE created_at >= ${since}
-         GROUP BY device
-         ORDER BY sessions DESC`,
+         GROUP BY device ORDER BY sessions DESC`,
         [days]
       ),
 
       db.query(
-        `SELECT
-           browser,
+        `SELECT browser,
            COUNT(DISTINCT session_id)::int AS sessions
-
          FROM analytics_events
          WHERE created_at >= ${since}
-         GROUP BY browser
-         ORDER BY sessions DESC`,
+         GROUP BY browser ORDER BY sessions DESC`,
         [days]
       ),
 
-      db.query(
-        'SELECT COUNT(*)::int AS total FROM users'
-      ),
+      db.query('SELECT COUNT(*)::int AS total FROM users'),
 
       db.query(
         `SELECT COUNT(*)::int AS total
-         FROM movie_requests
-         WHERE status='pending'`
+         FROM movie_requests WHERE status='pending'`
       )
     ]);
 
     res.json({
-      overview: {
+      overview:{
         ...overview.rows[0],
-        users: users.rows[0].total,
-        requests: requests.rows[0].total
+        users:users.rows[0].total,
+        requests:requests.rows[0].total
       },
-
-      daily: daily.rows,
-      movies: movies.rows,
-      countries: countries.rows,
-      devices: devices.rows,
-      browsers: browsers.rows
+      daily:daily.rows,
+      movies:movies.rows,
+      countries:countries.rows,
+      devices:devices.rows,
+      browsers:browsers.rows
     });
   })
 );
 
-// User management routes are now handled by accounts.js.
+// TRENDING MOVIES
 
-// ========================================
-// TOP 10 TRENDING MOVIES
-// ========================================
-
-app.get('/api/trending', wrap(async (req, res) => {
+app.get('/api/trending',wrap(async (req,res) => {
   const { rows } = await db.query(
-    `SELECT
-       movie_id,
-
+    `SELECT movie_id,
        COUNT(*) FILTER(
          WHERE event_type='qualified_watch'
        )::int AS watches,
-
        COUNT(*) FILTER(
          WHERE event_type='play_start'
        )::int AS starts
-
      FROM analytics_events
-
      WHERE movie_id IS NOT NULL
-     AND created_at >= NOW() - INTERVAL '7 days'
-     AND event_type IN (
-       'qualified_watch',
-       'play_start'
-     )
-
+     AND created_at >= NOW()-INTERVAL '7 days'
+     AND event_type IN ('qualified_watch','play_start')
      GROUP BY movie_id
      ORDER BY watches DESC,starts DESC,movie_id
      LIMIT 10`
@@ -1558,94 +1274,67 @@ app.get('/api/trending', wrap(async (req, res) => {
   res.json(rows);
 }));
 
-// ========================================
 // MOVIE REQUESTS
-// ========================================
 
-app.post('/api/requests', auth,
-  wrap(async (req, res) => {
+app.post('/api/requests',auth,wrap(async (req,res) => {
+  const dailyLimit =
+    publicUser(req.user).role === 'vip' ? 15 : 5;
 
-    // VIP members receive a higher request allowance.
+  if (!rateLimit(
+    `requests:${req.user.id}`,dailyLimit,86400000
+  )) {
+    return res.status(429).json({
+      error:'Daily movie request limit reached'
+    });
+  }
 
-    const dailyLimit =
-      publicUser(req.user).role === 'vip'
-        ? 15
-        : 5;
+  const title = text(req.body.movie_title,200);
 
-    if (!rateLimit(
-      `requests:${req.user.id}`,
-      dailyLimit,
-      86400000
-    )) {
-      return res.status(429).json({
-        error: 'Daily movie request limit reached'
-      });
-    }
+  if (!title) {
+    return res.status(400).json({
+      error:'Enter the movie title'
+    });
+  }
 
-    const title = text(
-      req.body.movie_title,
-      200
-    );
+  await db.query(
+    `INSERT INTO movie_requests(
+       user_id,movie_title,actors,youtube_url,message
+     ) VALUES($1,$2,$3,$4,$5)`,
+    [
+      req.user.id,title,
+      text(req.body.actors,300),
+      safeImage(req.body.youtube_url),
+      text(req.body.message,500)
+    ]
+  );
 
-    if (!title) {
-      return res.status(400).json({
-        error: 'Enter the movie title'
-      });
-    }
+  res.json({ok:true});
+}));
 
-    await db.query(
-      `INSERT INTO movie_requests(
-         user_id,
-         movie_title,
-         actors,
-         youtube_url,
-         message
-       )
-       VALUES($1,$2,$3,$4,$5)`,
-      [
-        req.user.id,
-        title,
-        text(req.body.actors, 300),
-        safeImage(req.body.youtube_url),
-        text(req.body.message, 500)
-      ]
-    );
-
-    res.json({ ok: true });
-  })
-);
-
-app.get('/api/admin/requests', auth, admin,
-  wrap(async (req, res) => {
+app.get('/api/admin/requests',auth,admin,
+  wrap(async (req,res) => {
     const { rows } = await db.query(
       `SELECT r.*,u.name AS requester
        FROM movie_requests r
        LEFT JOIN users u ON u.id=r.user_id
-       ORDER BY r.created_at DESC
-       LIMIT 1000`
+       ORDER BY r.created_at DESC LIMIT 1000`
     );
 
     res.json(rows);
   })
 );
 
-// Request status updates and automatic notifications
-// are now handled by accounts.js.
-// Do not duplicate those routes here.
+// User management, request updates, session resets
+// and notifications are handled by accounts.js.
 
-// ========================================
-// SEO AND WEBSITE SETTINGS
-// ========================================
+// SEO SETTINGS
 
 const settingKeys = [
-  'site_name',
-  'seo_title',
-  'seo_description',
-  'seo_keywords',
-  'seo_image'
+  'site_name','seo_title','seo_description',
+  'seo_keywords','seo_image'
 ];
 
-app.get('/api/settings', wrap(async (req, res) => {
+app.get('/api/settings',wrap(async (req,res) => {
   const { rows } = await db.query(
     `SELECT setting_key,setting_value
      FROM site_settings
@@ -1653,97 +1342,65 @@ app.get('/api/settings', wrap(async (req, res) => {
     [settingKeys]
   );
 
-  res.json(
-    Object.fromEntries(
-      rows.map(r => [
-        r.setting_key,
-        r.setting_value
-      ])
-    )
-  );
+  res.json(Object.fromEntries(
+    rows.map(r => [r.setting_key,r.setting_value])
+  ));
 }));
 
-app.put('/api/admin/settings', auth, admin,
-  wrap(async (req, res) => {
+app.put('/api/admin/settings',auth,admin,
+  wrap(async (req,res) => {
     for (const key of settingKeys) {
-      if (req.body[key] === undefined) {
-        continue;
-      }
+      if (req.body[key] === undefined) continue;
 
       const value = key === 'seo_image'
         ? safeImage(req.body[key])
-        : text(req.body[key], 500);
+        : text(req.body[key],500);
 
       await db.query(
         `INSERT INTO site_settings(
-           setting_key,
-           setting_value
-         )
-         VALUES($1,$2)
-
+           setting_key,setting_value
+         ) VALUES($1,$2)
          ON CONFLICT(setting_key)
          DO UPDATE SET
            setting_value=EXCLUDED.setting_value,
            updated_at=NOW()`,
-        [key, value]
+        [key,value]
       );
     }
 
-    res.json({ ok: true });
+    res.json({ok:true});
   })
 );
 
-app.get('/api/seo/movie/:id',
-  wrap(async (req, res) => {
-    const { rows } = await db.query(
-      `SELECT
-         id,
-         title,
-         synopsis,
-         curated_synopsis,
-         poster,
-         backdrop,
-         seo_title,
-         seo_description,
-         seo_keywords,
-         seo_image
+app.get('/api/seo/movie/:id',wrap(async (req,res) => {
+  const { rows } = await db.query(
+    `SELECT id,title,synopsis,curated_synopsis,
+       poster,backdrop,seo_title,seo_description,
+       seo_keywords,seo_image
+     FROM movies WHERE id=$1`,
+    [req.params.id]
+  );
 
-       FROM movies
-       WHERE id=$1`,
-      [req.params.id]
-    );
+  const m = rows[0];
 
-    const m = rows[0];
-
-    if (!m) {
-      return res.status(404).json({
-        error: 'Movie not found'
-      });
-    }
-
-    res.json({
-      title: m.seo_title || m.title,
-
-      description: text(
-        m.seo_description ||
-        m.curated_synopsis ||
-        m.synopsis,
-        320
-      ),
-
-      image:
-        m.seo_image ||
-        m.backdrop ||
-        m.poster,
-
-      keywords: m.seo_keywords || ''
+  if (!m) {
+    return res.status(404).json({
+      error:'Movie not found'
     });
-  })
-);
+  }
 
-// ========================================
+  res.json({
+    title:m.seo_title || m.title,
+    description:text(
+      m.seo_description || m.curated_synopsis || m.synopsis,
+      320
+    ),
+    image:m.seo_image || m.backdrop || m.poster,
+    keywords:m.seo_keywords || ''
+  });
+}));
+
 // START SERVER
-// ========================================
 
 app.listen(
   process.env.PORT || 5000,

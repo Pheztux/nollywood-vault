@@ -538,8 +538,12 @@ const [tab,setTab] = useState(
               </p>
             </div>
 
-            <div className="dash-panel">
-              <h2>Movie performance</h2>
+            {tab === 'Analytics' && (
+  <AudiencePanel days={days}/>
+)}
+
+<div className="dash-panel">
+  <h2>Movie performance</h2>
 
               <Table
                 rows={analytics?.movies || []}

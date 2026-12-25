@@ -89,6 +89,8 @@ const manager = (req, res, next) =>
     ? next()
     : res.status(403).json({ error: 'Administrator only' });
 
+require('./integrations/security')(app, auth);
+
 accounts.install(app, auth);
 require('./integrations')(app, auth);
 require('./integrations/contact')(app);

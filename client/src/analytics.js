@@ -1,7 +1,7 @@
 
 import { API } from './api.js';
 
-const CONSENT = 'nm_analytics_consent';
+const CONSENT = 'nm_analytics_consent_v2';
 let queue = Promise.resolve();
 
 export function hasConsent() {

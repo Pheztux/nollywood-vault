@@ -1,7 +1,142 @@
+
 import { useEffect, useRef, useState } from 'react';
 import { playbackTracker, track } from './analytics.js';
+import './player-upgrade.css';
 
 const GUEST_LIMIT = 60;
+
+const benefits = [
+  'Create your personal watchlist',
+  'Continue watching where you stopped',
+  'Comment and join movie discussions',
+  'Request your favourite movies',
+  'Discover personalised recommendations',
+  'Receive movie request notifications'
+];
+
+function read(storage, key) {
+  try {
+    return Math.max(0, Number(storage.getItem(key)) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+function write(storage, key, value) {
+  try {
+    storage.setItem(key, String(value));
+  } catch {}
+}
+
+let youtubeLoading;
+
+function loadYouTube() {
+  if (window.YT?.Player) {
+    return Promise.resolve(window.YT);
+  }
+
+  if (!youtubeLoading) {
+    youtubeLoading = new Promise((resolve, reject) => {
+      const previous = window.onYouTubeIframeAPIReady;
+
+      const timeout = setTimeout(() => {
+        reject(new Error('YouTube player unavailable'));
+      }, 20000);
+
+      window.onYouTubeIframeAPIReady = () => {
+        clearTimeout(timeout);
+        try {
+          previous?.();
+        } catch {}
+        resolve(window.YT);
+      };
+
+      if (!document.getElementById('yt-api')) {
+        const script = document.createElement('script');
+        script.id = 'yt-api';
+        script.src = 'https://www.youtube.com/iframe_api';
+        script.onerror = () => {
+          clearTimeout(timeout);
+          script.remove();
+          reject(new Error('Unable to load YouTube'));
+        };
+        document.body.appendChild(script);
+      }
+    }).catch(error => {
+      youtubeLoading = null;
+      throw error;
+    });
+  }
+
+  return youtubeLoading;
+}
+
+function Membership({ locked, onSignup, onDismiss }) {
+  return (
+    <div className="nm-membership-card">
+
+      {!locked && (
+        <button
+          className="nm-guest-close"
+          aria-label="Dismiss invitation"
+          onClick={onDismiss}
+        >
+          ×
+        </button>
+      )}
+
+      <div className="nm-membership-logo">
+        NOLLYMOVIES
+      </div>
+
+      <div className="nm-membership-symbol">
+        {locked ? '🔒' : '🎬'}
+      </div>
+
+      <h2>
+        {locked
+          ? 'Your free preview has ended'
+          : 'Enjoying the movie?'}
+      </h2>
+
+      <p>
+        {locked
+          ? 'Sign in or create your free account to continue watching.'
+          : 'Create your free account and unlock more of NollyMovies.'}
+      </p>
+
+      <div className="nm-membership-benefits">
+        {benefits.map(benefit => (
+          <div key={benefit}>
+            <span>✓</span>
+            {benefit}
+          </div>
+        ))}
+      </div>
+
+      <button
+        className="nm-guest-google"
+        onClick={onSignup}
+      >
+        <span className="nm-google-g">G</span>
+        Sign in or register with Google
+      </button>
+
+      {!locked && (
+        <button
+          className="nm-guest-later"
+          onClick={onDismiss}
+        >
+          Maybe later
+        </button>
+      )}
+
+      <small>
+        Free membership · Secure sign-in
+      </small>
+    </div>
+  );
+}
 
 export default function Player({
   url,
@@ -14,35 +149,36 @@ export default function Player({
   const player = useRef(null);
   const tracker = useRef(null);
   const logged = useRef(loggedIn);
-
   const guestSeconds = useRef(0);
-  const lastSample = useRef(null);
+  const previous = useRef(null);
   const invited = useRef(false);
 
   const [locked, setLocked] = useState(false);
   const [invitation, setInvitation] = useState(false);
   const [error, setError] = useState('');
 
-  const id = url?.match(
+  logged.current = loggedIn;
+
+  const id = String(url || '').match(
     /(?:youtu\.be\/|[?&]v=|youtube(?:-nocookie)?\.com\/(?:embed|shorts)\/)([\w-]{11})/
   )?.[1];
 
-  const file =
-    !id &&
-    /\.(mp4|webm|m3u8)(\?|$)/i.test(url || '');
+  const direct =
+    !id && /\.(mp4|webm|m3u8)(?:[?#]|$)/i.test(url || '');
 
-  const key = 'pos:' + url;
+  const progressKey = 'pos:' + url;
   const guestKey = 'nm-guest:' + url;
 
-  const saved = Math.max(
-    0,
-    Math.floor(Number(localStorage.getItem(key)) || 0)
-  );
+  const saved = useRef(0);
 
-  logged.current = loggedIn;
+  function pauseTracking() {
+    previous.current = null;
+    tracker.current?.sample(0, false);
+    tracker.current?.flush();
+  }
 
-  function lockDirect(pause) {
-    pause();
+  function lockDirect() {
+    video.current?.pause();
     setLocked(true);
 
     if (document.fullscreenElement) {
@@ -50,18 +186,34 @@ export default function Player({
     }
   }
 
-  function measureGuest(time, playing, pause) {
-    if (logged.current || !playing) {
-      lastSample.current = null;
+  function sample(time, duration, playing) {
+    if (!Number.isFinite(time)) return;
+
+    tracker.current?.sample(time, playing);
+
+    if (
+      Number.isFinite(duration) &&
+      duration > 0 &&
+      duration - time < 30
+    ) {
+      try {
+        localStorage.removeItem(progressKey);
+      } catch {}
+    } else if (time > 5) {
+      write(localStorage, progressKey, time);
+    }
+
+    if (!playing || logged.current) {
+      previous.current = null;
       return;
     }
 
     const now = performance.now();
-    const previous = lastSample.current;
+    const old = previous.current;
 
-    if (previous) {
-      const elapsed = (now - previous.now) / 1000;
-      const delta = time - previous.position;
+    if (old) {
+      const elapsed = (now - old.now) / 1000;
+      const delta = time - old.time;
 
       if (
         elapsed > 0 &&
@@ -73,23 +225,15 @@ export default function Player({
       }
     }
 
-    lastSample.current = {
-      now,
-      position: time
-    };
+    previous.current = { now, time };
 
-    if (file) {
-      try {
-        sessionStorage.setItem(
-          guestKey,
-          String(guestSeconds.current)
-        );
-      } catch {}
+    if (direct) {
+      write(sessionStorage, guestKey, guestSeconds.current);
     }
 
     if (guestSeconds.current >= GUEST_LIMIT) {
-      if (file) {
-        lockDirect(pause);
+      if (direct) {
+        lockDirect();
       } else if (!invited.current) {
         invited.current = true;
         setInvitation(true);
@@ -97,192 +241,120 @@ export default function Player({
     }
   }
 
-  function update(time, duration, playing, pause) {
-    if (!Number.isFinite(time)) return;
-
-    tracker.current?.sample(time, playing);
-
-    if (duration && duration - time < 60) {
-      localStorage.removeItem(key);
-    } else if (time > 5) {
-      localStorage.setItem(key, time);
-    }
-
-    measureGuest(time, playing, pause);
-  }
-
-  function pauseTracking() {
-    lastSample.current = null;
-    tracker.current?.sample(0, false);
-    tracker.current?.flush();
-  }
-
   useEffect(() => {
-    setLocked(false);
-    setInvitation(false);
-    setError('');
+    let stopped = false;
+    let timer;
 
-    guestSeconds.current = 0;
-    lastSample.current = null;
+    saved.current = read(localStorage, progressKey);
+
+    guestSeconds.current = direct
+      ? read(sessionStorage, guestKey)
+      : 0;
+
+    previous.current = null;
     invited.current = false;
 
-    if (file) {
-      try {
-        guestSeconds.current =
-          Number(sessionStorage.getItem(guestKey)) || 0;
-      } catch {}
+    setError('');
+    setInvitation(false);
 
-      if (
-        !logged.current &&
-        guestSeconds.current >= GUEST_LIMIT
-      ) {
-        setLocked(true);
-      }
-    }
+    setLocked(
+      direct &&
+      !logged.current &&
+      guestSeconds.current >= GUEST_LIMIT
+    );
 
     const t = playbackTracker(movieId, url);
-
     tracker.current = t;
 
     if (!movieId) {
-      track('movie_click', {
-        video_url: url
-      });
+      track('movie_click', { video_url: url });
     }
 
     const flush = () => t.flush();
 
     window.addEventListener('pagehide', flush);
 
-    let timer;
-    let stopped = false;
+    if (id) {
+      loadYouTube().then(YT => {
+        if (stopped || !box.current) return;
 
-    const start = () => {
-      if (
-        stopped ||
-        !box.current ||
-        player.current
-      ) return;
+        const element = document.createElement('div');
+        box.current.appendChild(element);
 
-      const el = document.createElement('div');
+        player.current = new YT.Player(element, {
+          videoId: id,
+          width: '100%',
+          height: '100%',
 
-      box.current.appendChild(el);
+          playerVars: {
+            autoplay: 1,
+            controls: 1,
+            rel: 0,
+            playsinline: 1,
+            fs: 1,
+            start: Math.floor(saved.current),
+            origin: location.origin
+          },
 
-      player.current = new window.YT.Player(el, {
-        videoId: id,
-        width: '100%',
-        height: '100%',
+          events: {
+            onReady: () => {
+              if (stopped) return;
 
-        playerVars: {
-          autoplay: 1,
-          rel: 0,
-          playsinline: 1,
-          controls: 1,
-          fs: 1,
-          start: saved,
-          origin: location.origin
-        },
+              timer = setInterval(() => {
+                const p = player.current;
 
-        events: {
-          onReady: () => {
-            if (stopped) return;
+                if (!p?.getCurrentTime) return;
 
-            timer = setInterval(() => {
-              const p = player.current;
-
-              if (
-                p?.getCurrentTime &&
-                p?.getDuration &&
-                p?.getPlayerState
-              ) {
-                update(
+                sample(
                   p.getCurrentTime(),
                   p.getDuration(),
-                  p.getPlayerState() === 1,
-                  () => p.pauseVideo()
+                  p.getPlayerState() === 1
                 );
-              }
-            }, 1000);
-          },
+              }, 1000);
+            },
 
-          onStateChange: e => {
-            if (e.data !== 1) {
-              lastSample.current = null;
-              t.sample(0, false);
-              t.flush();
+            onStateChange: e => {
+              if (e.data !== 1) pauseTracking();
+            },
+
+            onError: () => {
+              setError('This movie is unavailable for embedded playback.');
             }
-          },
-
-          onError: () => {
-            setError(
-              'This movie is currently unavailable for embedded playback.'
-            );
           }
-        }
+        });
+      }).catch(e => {
+        if (!stopped) setError(e.message);
       });
-    };
-
-    if (id) {
-      if (window.YT?.Player) {
-        start();
-      } else {
-        window.onYouTubeIframeAPIReady = start;
-
-        if (!document.getElementById('yt-api')) {
-          const script =
-            document.createElement('script');
-
-          script.id = 'yt-api';
-          script.src =
-            'https://www.youtube.com/iframe_api';
-
-          document.body.appendChild(script);
-        }
-      }
     }
 
     return () => {
       stopped = true;
-
-      t.flush();
       clearInterval(timer);
+      t.flush();
 
-      window.removeEventListener(
-        'pagehide',
-        flush
-      );
+      window.removeEventListener('pagehide', flush);
 
       player.current?.destroy?.();
       player.current = null;
       tracker.current = null;
 
-      if (box.current) {
-        box.current.innerHTML = '';
-      }
+      if (box.current) box.current.innerHTML = '';
     };
   }, [url, movieId]);
 
   useEffect(() => {
     if (loggedIn) {
       setInvitation(false);
-      lastSample.current = null;
 
       if (locked) {
         setLocked(false);
-
-        if (file) {
-          video.current?.play()?.catch(() => {});
-        }
+        video.current?.play()?.catch(() => {});
       }
     }
-  }, [loggedIn, locked, file]);
+  }, [loggedIn, locked]);
 
-  if (!id && !file) {
-    return (
-      <div className="player empty">
-        Video unavailable
-      </div>
-    );
+  if (!id && !direct) {
+    return <div className="player empty">Video unavailable</div>;
   }
 
   return (
@@ -290,167 +362,79 @@ export default function Player({
 
       <div className="player">
 
-        {file ? (
+        {direct ? (
           <video
+            key={url}
             ref={video}
             className="frame"
             src={url}
-            controls
+            controls={!locked}
             autoPlay={!locked}
             playsInline
-
             onLoadedMetadata={e => {
-              e.target.currentTime = Math.min(
-                saved,
-                e.target.duration || saved
-              );
+              const position = read(localStorage, progressKey);
+              const duration = e.target.duration;
+
+              e.target.currentTime = Number.isFinite(duration)
+                ? Math.min(position, duration)
+                : position;
 
               if (
                 !logged.current &&
                 guestSeconds.current >= GUEST_LIMIT
               ) {
-                lockDirect(() => e.target.pause());
+                lockDirect();
               }
             }}
-
-            onPlay={e => {
+            onPlay={() => {
               if (
                 !logged.current &&
                 guestSeconds.current >= GUEST_LIMIT
               ) {
-                lockDirect(() => e.target.pause());
+                lockDirect();
               }
             }}
-
-            onTimeUpdate={e => update(
+            onTimeUpdate={e => sample(
               e.target.currentTime,
               e.target.duration,
-              !e.target.paused &&
-              !e.target.seeking,
-              () => e.target.pause()
+              !e.target.paused && !e.target.seeking
             )}
-
             onPause={pauseTracking}
-
             onSeeking={pauseTracking}
-
             onEnded={pauseTracking}
-
-            onError={() => {
-              setError('Unable to load this video.');
-            }}
+            onError={() => setError('Unable to load this video.')}
           />
         ) : (
-          <div ref={box} className="frame" />
-        )}
-
-        {locked && file && !loggedIn && (
-          <div className="lock">
-
-            <div className="nm-guest-card">
-
-              <div className="nm-logo">
-                NOLLYMOVIES
-              </div>
-
-              <h2>Enjoying the movie?</h2>
-
-              <p>
-                Your free preview has ended.
-                Sign in to continue watching.
-              </p>
-
-              <button
-                className="nm-guest-google"
-                onClick={onSignup}
-              >
-                <span className="nm-google-g">G</span>
-                Continue with Google
-              </button>
-
-              <small>
-                Free account · No subscription required
-              </small>
-
-            </div>
-          </div>
+          <div ref={box} className="frame"/>
         )}
 
       </div>
 
-      {error && (
-        <p className="nm-player-error">
-          {error}
-        </p>
+      {locked && direct && !loggedIn && (
+        <div className="nm-locked-membership">
+          <Membership locked onSignup={onSignup}/>
+        </div>
       )}
 
       {id && invitation && !loggedIn && (
-        <div className="nm-guest-invite">
-
-          <button
-            className="nm-guest-close"
-            aria-label="Dismiss invitation"
-            onClick={() => setInvitation(false)}
-          >
-            ×
-          </button>
-
-          <div className="nm-logo">
-            NOLLYMOVIES
-          </div>
-
-          <h3>Enjoying the movie?</h3>
-
-          <p>
-            Join NollyMovies for free and enjoy
-            more features.
-          </p>
-
-          <div className="nm-guest-benefits">
-            <span>✓ Join movie discussions</span>
-            <span>✓ Request your favourite movies</span>
-            <span>✓ Become part of our community</span>
-          </div>
-
-          <button
-            className="nm-guest-google"
-            onClick={onSignup}
-          >
-            <span className="nm-google-g">G</span>
-            Continue with Google
-          </button>
-
-          <button
-            className="nm-guest-later"
-            onClick={() => setInvitation(false)}
-          >
-            Maybe later
-          </button>
-
-          <small>
-            100% free · No password required
-          </small>
-
+        <div className="nm-optional-membership">
+          <Membership
+            locked={false}
+            onSignup={onSignup}
+            onDismiss={() => setInvitation(false)}
+          />
         </div>
       )}
 
-      {id && (
-        <div className="nm-quality-hint">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-          >
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 11v6M12 7v1" />
-          </svg>
+      {error && (
+        <p className="nm-player-error">{error}</p>
+      )}
 
-          Slow internet? Use the settings icon
-          in the video player to change the quality.
-        </div>
+      {id && (
+        <p className="nm-quality-hint">
+          ⓘ Slow internet? Use the video player's
+          quality settings where available.
+        </p>
       )}
 
     </div>

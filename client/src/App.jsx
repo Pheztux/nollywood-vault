@@ -1,4 +1,4 @@
-
+import AdSlot from './integrations/AdSlot.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { call } from './api.js';

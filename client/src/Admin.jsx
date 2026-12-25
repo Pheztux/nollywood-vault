@@ -1,4 +1,7 @@
-
+import {
+  UsersPanel,
+  RequestsPanel
+} from './AdminAccounts.jsx';
 import { useEffect, useState } from 'react';
 import { call } from './api.js';
 import './dashboard.css';

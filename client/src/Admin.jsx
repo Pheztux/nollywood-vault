@@ -107,19 +107,25 @@ export default function Admin({user}) {
   const moderator = role === 'moderator';
 
   const tabs = moderator
-    ? ['Requests']
-    : editor
-      ? ['Movies','Import Movies','Collections','SEO']
-      : manager
-        ? [
-            'Overview','Movies','Import Movies',
-            'Collections','Analytics','Users','Requests','SEO'
-          ]
-        : [];
-
-  const [tab,setTab] = useState(
-    moderator ? 'Requests' : editor ? 'Movies' : 'Overview'
-  );
+  ? ['Requests']
+  : editor
+    ? ['Movies','Import Movies','Collections','SEO']
+    : manager
+      ? [
+          'Overview',
+          'Movies',
+          'Import Movies',
+          'Collections',
+          'Analytics',
+          'Users',
+          'Requests',
+          'SEO',
+          'Advertisements',
+          ...(role === 'superadmin'
+            ? ['Email','AI Integrations']
+            : [])
+        ]
+      : [];
 
   const [movies,setMovies] = useState([]);
   const [collections,setCollections] = useState([]);

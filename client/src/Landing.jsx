@@ -324,6 +324,16 @@ export default function Landing() {
           ))}
 
           <a href="/?browse">Movies</a>
+<a href="/?page=about">About us</a>
+<a href="/?page=contact&topic=advertising">
+  Advertise with us
+</a>
+<a href="/?page=contact&topic=partnership">
+  Partnerships
+</a>
+<a href="/?page=contact&topic=copyright">
+  Request takedown
+</a>
         </div>
 
         <p className="lp-tag">

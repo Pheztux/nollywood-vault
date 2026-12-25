@@ -1,3 +1,4 @@
+
 const db = require('../db');
 
 const placements = [
@@ -9,15 +10,9 @@ const placements = [
 ];
 
 const sizes = [
-  '970x90',
-  '970x250',
-  '728x90',
-  '468x60',
-  '320x50',
-  '320x100',
-  '300x250',
-  '160x300',
-  '160x600'
+  '970x90', '970x250', '728x90',
+  '468x60', '320x50', '320x100',
+  '300x250', '160x300', '160x600'
 ];
 
 function allowedHost(host) {
@@ -35,9 +30,17 @@ function https(value) {
       !url.username &&
       !url.password
       ? url.href : '';
+
   } catch {
     return '';
   }
+}
+
+function validPath(path, key) {
+  return (
+    path === `/${key}/invoke.js` ||
+    path === `/22/${key}`
+  );
 }
 
 function parseAdsterra(code) {
@@ -74,7 +77,7 @@ function parseAdsterra(code) {
     scripts.length !== 1
   ) {
     throw new Error(
-      'Only standard Adsterra iframe banner code is supported.'
+      'Paste standard Adsterra iframe banner code. Social Bar and Popunder are not banner formats.'
     );
   }
 
@@ -91,9 +94,9 @@ function parseAdsterra(code) {
     url.port ||
     url.search ||
     url.hash ||
-    url.pathname !== `/${key}/invoke.js`
+    !validPath(url.pathname, key)
   ) {
-    throw new Error('Invalid Adsterra script URL.');
+    throw new Error('Invalid Adsterra banner script URL.');
   }
 
   if (!allowedHost(url.hostname)) {
@@ -105,6 +108,7 @@ function parseAdsterra(code) {
   return {
     key,
     host: url.hostname,
+    path: url.pathname,
     width,
     height
   };
@@ -128,8 +132,10 @@ function validate(body) {
   let destination = '';
   let width = Number(body.width);
   let height = Number(body.height);
+
   let adKey = null;
   let adHost = null;
+  let adPath = null;
 
   if (provider === 'adsterra') {
     const parsed = parseAdsterra(body.ad_code);
@@ -138,6 +144,7 @@ function validate(body) {
     height = parsed.height;
     adKey = parsed.key;
     adHost = parsed.host;
+    adPath = parsed.path;
 
   } else {
     image = https(body.image_url);
@@ -180,7 +187,8 @@ function validate(body) {
     end,
     provider,
     adKey,
-    adHost
+    adHost,
+    adPath
   ];
 }
 
@@ -192,7 +200,7 @@ function install(app, auth, manager, wrap) {
       const { rows } = await db.query(
         `SELECT id,name,placement,image_url,
            destination_url,width,height,
-           provider,ad_key,ad_host
+           provider,ad_key,ad_host,ad_path
          FROM advertisements
          WHERE enabled=TRUE
          AND (starts_at IS NULL OR starts_at<=NOW())
@@ -205,10 +213,17 @@ function install(app, auth, manager, wrap) {
         'public,max-age=30'
       );
 
-      res.json(rows.filter(ad =>
-        ad.provider !== 'adsterra' ||
-        allowedHost(ad.ad_host)
-      ));
+      res.json(rows.filter(ad => {
+        if (ad.provider !== 'adsterra') return true;
+
+        const path = ad.ad_path ||
+          `/${ad.ad_key}/invoke.js`;
+
+        return (
+          allowedHost(ad.ad_host) &&
+          validPath(path, ad.ad_key)
+        );
+      }));
     })
   );
 
@@ -242,11 +257,11 @@ function install(app, auth, manager, wrap) {
         `INSERT INTO advertisements(
            name,placement,image_url,destination_url,
            width,height,enabled,starts_at,ends_at,
-           provider,ad_key,ad_host
+           provider,ad_key,ad_host,ad_path
          )
          VALUES(
-           $1,$2,$3,$4,$5,$6,
-           $7,$8,$9,$10,$11,$12
+           $1,$2,$3,$4,$5,$6,$7,
+           $8,$9,$10,$11,$12,$13
          )
          RETURNING *`,
         values
@@ -283,8 +298,9 @@ function install(app, auth, manager, wrap) {
            ends_at=$9,
            provider=$10,
            ad_key=$11,
-           ad_host=$12
-         WHERE id=$13
+           ad_host=$12,
+           ad_path=$13
+         WHERE id=$14
          RETURNING *`,
         [...values, req.params.id]
       );

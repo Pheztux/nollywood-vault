@@ -174,7 +174,7 @@ export default function Admin() {
     setMsg('Working…');
 
     try {
-      setMsg((await fn()) || 'Done');
+      setMsg((await fn(e)) || 'Done');
     } catch (err) {
       setMsg(err.message);
     }

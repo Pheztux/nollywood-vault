@@ -17,11 +17,24 @@ try {
 
 const app = express();
 const google = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-const HOST = 'nollywood-vault-client.vercel.app';
+const HOST = 'nollymovies.com.ng';
 const ORIGIN = `https://${HOST}`;
 
+const ALLOWED_HOSTS = [
+  'nollymovies.com.ng',
+  'www.nollymovies.com.ng',
+  'nollywood-vault-client.vercel.app'
+];
+
+const ALLOWED_ORIGINS = ALLOWED_HOSTS.map(
+  host => `https://${host}`
+);
+
 app.set('trust proxy', 1);
-app.use(cors({ origin: ORIGIN }));
+
+app.use(cors({
+  origin: ALLOWED_ORIGINS
+}));
 app.use(express.json({ limit: '1mb' }));
 
 const wrap = fn => (req, res, next) =>

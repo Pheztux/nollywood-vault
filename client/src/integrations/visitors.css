@@ -1,0 +1,258 @@
+
+.nm-security {
+  color: #e9ecf2;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.nm-security-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.nm-security-heading h2 {
+  font-size: 26px;
+  margin: 8px 0;
+}
+
+.nm-security-heading p {
+  color: #919aaa;
+  margin: 0;
+  font-size: 13px;
+}
+
+.nm-security-eyebrow {
+  color: #ffb52e;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+.nm-security-metrics {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit,minmax(145px,1fr));
+  gap: 14px;
+}
+
+.nm-security-metric {
+  background: linear-gradient(
+    135deg,#1c222e,#141821
+  );
+  border: 1px solid #303744;
+  border-radius: 13px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nm-security-metric span {
+  font-size: 22px;
+}
+
+.nm-security-metric small {
+  color: #a5afbd;
+  font-size: 12px;
+}
+
+.nm-security-metric strong {
+  color: #ffb52e;
+  font-size: 29px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nm-security-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.nm-security input,
+.nm-security select,
+.nm-security textarea {
+  background: #10141c;
+  color: #e8ebf1;
+  border: 1px solid #343d4a;
+  border-radius: 8px;
+  padding: 11px 13px;
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.nm-security-toolbar input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.nm-security input:focus,
+.nm-security select:focus,
+.nm-security textarea:focus {
+  outline: 1px solid #ffae27;
+}
+
+.nm-security-notice {
+  background: #171d27;
+  border: 1px solid #303946;
+  border-radius: 9px;
+  padding: 15px;
+  font-size: 13px;
+}
+
+.nm-security-notice p {
+  margin: 6px 0 0;
+  color: #98a2b2;
+  font-size: 12px;
+}
+
+.nm-security-tabs {
+  display: flex;
+  gap: 5px;
+  border-bottom: 1px solid #343a46;
+  overflow-x: auto;
+}
+
+.nm-security-tabs button {
+  color: #a1aab8;
+  background: transparent;
+  border: 0;
+  padding: 14px 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+
+.nm-security-tabs button.active {
+  color: #ffb52e;
+  border-bottom-color: #ffb52e;
+}
+
+.nm-security-card {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  padding: 22px;
+  background: #191f2a;
+  border: 1px solid #394252;
+  border-radius: 12px;
+}
+
+.nm-security-card h3 {
+  margin: 0;
+}
+
+.nm-security-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nm-security-table-wrap {
+  border: 1px solid #303744;
+  border-radius: 12px;
+  overflow: auto;
+  background: #151a23;
+}
+
+.nm-security-table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.nm-security-table th {
+  color: #a9b3c2;
+  background: #202632;
+  font-weight: 600;
+  padding: 15px 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.nm-security-table td {
+  padding: 15px 13px;
+  border-bottom: 1px solid #29313c;
+  vertical-align: middle;
+}
+
+.nm-security-table tr:hover td {
+  background: #1b2330;
+}
+
+.nm-security-table td small {
+  display: block;
+  color: #8793a5;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.nm-security-status {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 6px 9px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+.nm-security-status.success {
+  color: #66d8a1;
+  background: #173c2e;
+}
+
+.nm-security-status.warning {
+  color: #ffbd54;
+  background: #44331a;
+}
+
+.nm-security-status.danger {
+  color: #ff828b;
+  background: #48252e;
+}
+
+.nm-security-empty {
+  text-align: center;
+  color: #8996a9;
+  padding: 25px;
+}
+
+.nm-security .btn {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nm-security button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .nm-security-heading h2 {
+    font-size: 22px;
+  }
+
+  .nm-security-metrics {
+    grid-template-columns: repeat(2,1fr);
+    gap: 10px;
+  }
+
+  .nm-security-metric {
+    padding: 14px;
+  }
+
+  .nm-security-metric strong {
+    font-size: 24px;
+  }
+}

@@ -967,6 +967,11 @@ const [tab,setTab] = useState(
 )}
 
 {role === 'superadmin' &&
+  tab === 'Visitors & Security' && (
+    <VisitorsPanel/>
+)}
+
+{role === 'superadmin' &&
   ['Email','AI Integrations'].includes(tab) && (
     <IntegrationsPanel key={tab} tab={tab}/>
 )}

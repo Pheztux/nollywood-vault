@@ -950,8 +950,17 @@ export default function Admin({user}) {
         )}
 
         {(manager || moderator) && tab === 'Requests' && (
-          <RequestsPanel key={panelVersion}/>
-        )}
+  <RequestsPanel key={panelVersion}/>
+)}
+
+{manager && tab === 'Advertisements' && (
+  <IntegrationsPanel key={tab} tab={tab}/>
+)}
+
+{role === 'superadmin' &&
+  ['Email','AI Integrations'].includes(tab) && (
+    <IntegrationsPanel key={tab} tab={tab}/>
+)}
 
         {tab === 'SEO' && (
           <form

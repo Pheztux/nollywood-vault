@@ -94,6 +94,7 @@ require('./integrations/security')(app, auth);
 accounts.install(app, auth);
 require('./integrations')(app, auth);
 require('./integrations/contact')(app);
+require('./integrations/audience')(app, auth, manager);
 
 async function transaction(fn) {
   const client = await db.connect();

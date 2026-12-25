@@ -7,6 +7,7 @@ import './style.css';
 import App from './App.jsx';
 import Admin from './Admin.jsx';
 import Landing from './Landing.jsx';
+import PublicPages from './PublicPages.jsx';
 import GoogleAuth from './GoogleAuth.jsx';
 import MovieAssistant from './MovieAssistant.jsx';
 import AdminExports from './AdminExports.jsx';

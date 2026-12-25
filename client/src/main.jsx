@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -9,8 +10,9 @@ import Landing from './Landing.jsx';
 import GoogleAuth from './GoogleAuth.jsx';
 import MovieAssistant from './MovieAssistant.jsx';
 import AdminExports from './AdminExports.jsx';
+import AccountNotifications from './AccountNotifications.jsx';
 
-import { call } from './api.js';
+import { call, API } from './api.js';
 
 import {
   consentChoice,
@@ -22,9 +24,10 @@ import './refinements.css';
 import './features.css';
 import './layout-upgrade.css';
 import './admin-exports.css';
+import './account-tools.css';
 
 class Catch extends React.Component {
-  state = { error: null };
+  state = { error:null };
 
   static getDerivedStateFromError(error) {
     return { error };
@@ -33,12 +36,12 @@ class Catch extends React.Component {
   render() {
     return this.state.error ? (
       <div style={{
-        padding: 30,
-        textAlign: 'center'
+        padding:30,
+        textAlign:'center'
       }}>
         <h2>Something went wrong</h2>
 
-        <p style={{ margin: 20 }}>
+        <p style={{margin:20}}>
           Please refresh the page and try again.
         </p>
 
@@ -54,55 +57,100 @@ class Catch extends React.Component {
 }
 
 function AdminGate() {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [signIn, setSignIn] = useState(false);
+  const [user,setUser] = useState(null);
+  const [loading,setLoading] = useState(true);
+  const [signIn,setSignIn] = useState(false);
+  const [error,setError] = useState('');
 
   useEffect(() => {
-    if (!localStorage.getItem('token')) {
-      setLoading(false);
-      setSignIn(true);
-      return;
+    let active = true;
+
+    async function checkAccess() {
+      const token = localStorage.getItem('token');
+
+      if (!token) {
+        if (active) {
+          setLoading(false);
+          setSignIn(true);
+        }
+
+        return;
+      }
+
+      try {
+        const response = await fetch(API+'/me',{
+          headers:{
+            Authorization:`Bearer ${token}`
+          },
+          cache:'no-store'
+        });
+
+        if (!active) return;
+
+        if (response.status === 401) {
+          localStorage.removeItem('token');
+          setSignIn(true);
+          return;
+        }
+
+        if (!response.ok) {
+          throw new Error(
+            'Unable to verify administrator access.'
+          );
+        }
+
+        setUser(await response.json());
+
+      } catch (err) {
+        if (active) {
+          setError(
+            err.message || 'Unable to connect to the server.'
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
     }
 
-    call('/me')
-      .then(setUser)
-      .catch(() => {
-        localStorage.removeItem('token');
-        setSignIn(true);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+    checkAccess();
+
+    return () => {
+      active = false;
+    };
+  },[]);
 
   if (loading) {
-    return (
-      <div className="loading">
-        Checking access…
-      </div>
-    );
+    return <div className="loading">Checking access…</div>;
   }
 
-  if (user?.admin) {
+  const staff = [
+    'moderator','editor','admin','superadmin'
+  ];
+
+  if (user?.admin && staff.includes(user.role)) {
     return (
       <>
-        <Admin />
-        <AdminExports />
+        <Admin user={user}/>
+
+        {['admin','superadmin'].includes(user.role) && (
+          <AdminExports/>
+        )}
+
+        <AccountNotifications/>
       </>
     );
   }
 
   return (
     <div style={{
-      minHeight: '100vh',
-      display: 'grid',
-      placeContent: 'center',
-      textAlign: 'center',
-      gap: 20,
-      padding: 25
+      minHeight:'100vh',
+      display:'grid',
+      placeContent:'center',
+      textAlign:'center',
+      gap:20,
+      padding:25
     }}>
-      <div className="nm-logo">
-        NOLLYMOVIES
-      </div>
+      <div className="nm-logo">NOLLYMOVIES</div>
 
       <h2>Administrator access</h2>
 
@@ -112,16 +160,30 @@ function AdminGate() {
           : 'Sign in with your administrator Google account.'}
       </p>
 
+      {error && (
+        <p style={{color:'#ff8585'}}>{error}</p>
+      )}
+
       <button
         className="btn primary"
         onClick={() => {
           localStorage.removeItem('token');
           setUser(null);
+          setError('');
           setSignIn(true);
         }}
       >
         Continue with Google
       </button>
+
+      {error && (
+        <button
+          className="btn"
+          onClick={() => location.reload()}
+        >
+          Retry connection
+        </button>
+      )}
 
       <a href="/?browse">Return to movies</a>
 
@@ -131,6 +193,7 @@ function AdminGate() {
           onDone={u => {
             setUser(u);
             setSignIn(false);
+            setError('');
           }}
         />
       )}
@@ -139,7 +202,7 @@ function AdminGate() {
 }
 
 function PrivacyControls() {
-  const [open, setOpen] = useState(
+  const [open,setOpen] = useState(
     () => consentChoice() === null
   );
 
@@ -156,15 +219,13 @@ function PrivacyControls() {
 
       const id = Number(
         path?.[1] ||
-        new URLSearchParams(
-          location.search
-        ).get('movie')
+        new URLSearchParams(location.search).get('movie')
       ) || null;
 
-      track('page_view', { movie_id: id });
+      track('page_view',{movie_id:id});
 
       if (id) {
-        track('movie_click', { movie_id: id });
+        track('movie_click',{movie_id:id});
       }
     }
   };
@@ -180,7 +241,6 @@ function PrivacyControls() {
 
       {open && (
         <div className="nm-privacy-banner">
-
           <h3>Your privacy choices</h3>
 
           <p>
@@ -199,7 +259,6 @@ function PrivacyControls() {
           </p>
 
           <div className="nm-privacy-buttons">
-
             <button
               className="btn primary"
               onClick={() => choose(true)}
@@ -214,13 +273,9 @@ function PrivacyControls() {
               Decline analytics
             </button>
 
-            <a
-              className="btn"
-              href="/?page=policy"
-            >
+            <a className="btn" href="/?page=policy">
               Privacy policy
             </a>
-
           </div>
         </div>
       )}
@@ -238,12 +293,11 @@ function LandingScreen() {
 
     if (!page) {
       call('/settings').then(s => {
-        document.title =
-          s.seo_title || 'NollyMovies';
+        document.title = s.seo_title || 'NollyMovies';
 
-        for (const [name, value] of [
-          ['description', s.seo_description],
-          ['keywords', s.seo_keywords]
+        for (const [name,value] of [
+          ['description',s.seo_description],
+          ['keywords',s.seo_keywords]
         ]) {
           let el = document.head.querySelector(
             `meta[name="${name}"]`
@@ -259,16 +313,14 @@ function LandingScreen() {
         }
       }).catch(() => {});
     }
-  }, []);
+  },[]);
 
   const policy =
-    new URLSearchParams(
-      location.search
-    ).get('page') === 'policy';
+    new URLSearchParams(location.search).get('page') === 'policy';
 
   return (
     <>
-      <Landing />
+      <Landing/>
 
       {policy && (
         <section className="nm-privacy-info">
@@ -290,9 +342,10 @@ function LandingScreen() {
           </p>
 
           <p>
-            Analytics are retained for up to 90 days
-            and are not linked to registered user
-            identities.
+            Analytics are retained for up to 90 days,
+            subject to the operation of our retention
+            cleanup, and are not linked to registered
+            user identities.
           </p>
 
           <p>
@@ -302,20 +355,64 @@ function LandingScreen() {
             can manage them.
           </p>
 
+          <h2 style={{marginTop:25}}>
+            Account security and administration
+          </h2>
+
+          <p>
+            We maintain account status, privileges,
+            registration dates, login activity and
+            verification information to operate
+            and protect NollyMovies.
+          </p>
+
+          <p>
+            Administrators may restrict accounts
+            for abuse, security concerns or violations
+            of our website terms.
+          </p>
+
+          <p>
+            Account-management actions are recorded
+            in an administrator audit log.
+          </p>
+
+          <h2 style={{marginTop:25}}>
+            Notifications and emails
+          </h2>
+
+          <p>
+            Registered users may receive notifications
+            about movie requests, account verification,
+            account security and administrative updates.
+          </p>
+
+          <p>
+            Where email delivery is enabled, an email
+            service provider may process your email
+            address and related account messages to
+            deliver invitations, verification and
+            recovery emails.
+          </p>
+
+          <p>
+            You can sign out of all devices from
+            your account notification panel.
+          </p>
+
         </section>
       )}
     </>
   );
 }
 
-const params = new URLSearchParams(
-  location.search
-);
+const params = new URLSearchParams(location.search);
 
 const isAdmin = params.has('admin');
 
 const isBrowse =
   params.has('browse') ||
+  params.has('movie') ||
   /^\/movie\/\d+\/?$/.test(location.pathname);
 
 ReactDOM.createRoot(
@@ -323,16 +420,16 @@ ReactDOM.createRoot(
 ).render(
   <Catch>
     {isAdmin ? (
-      <AdminGate />
+      <AdminGate/>
     ) : (
       <>
-        {isBrowse
-          ? <App />
-          : <LandingScreen />}
+        {isBrowse ? <App/> : <LandingScreen/>}
 
-        <PrivacyControls />
+        <PrivacyControls/>
 
-        {isBrowse && <MovieAssistant />}
+        <AccountNotifications/>
+
+        {isBrowse && <MovieAssistant/>}
       </>
     )}
   </Catch>

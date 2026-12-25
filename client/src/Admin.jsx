@@ -1,3 +1,4 @@
+import VisitorsPanel from './integrations/VisitorsPanel.jsx';
 import IntegrationsPanel from './integrations/IntegrationsPanel.jsx';
 import { useEffect, useState } from 'react';
 import { call } from './api.js';

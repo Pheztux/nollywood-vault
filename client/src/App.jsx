@@ -1754,10 +1754,20 @@ export default function App() {
         </button>
 
         <div>
-          <a href="/?page=terms">Terms of Service</a>
-          <a href="/?page=policy">Privacy Policy</a>
-          <a href="/?page=faq">FAQs</a>
-          <a href="/?page=contact">Contact</a>
+          <a href="/?page=about">About us</a>
+<a href="/?page=terms">Terms of Service</a>
+<a href="/?page=policy">Privacy Policy</a>
+<a href="/?page=faq">FAQs</a>
+<a href="/?page=contact">Contact us</a>
+<a href="/?page=contact&topic=advertising">
+  Advertise with us
+</a>
+<a href="/?page=contact&topic=partnership">
+  Partnerships
+</a>
+<a href="/?page=contact&topic=copyright">
+  Request takedown
+</a>
 
           <button onClick={requestMovie}>
             Request a movie

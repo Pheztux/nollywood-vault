@@ -1,11 +1,15 @@
-
 import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
+
 import './style.css';
+
 import App from './App.jsx';
 import Admin from './Admin.jsx';
 import Landing from './Landing.jsx';
 import GoogleAuth from './GoogleAuth.jsx';
+import MovieAssistant from './MovieAssistant.jsx';
+import AdminExports from './AdminExports.jsx';
+
 import { call } from './api.js';
 
 import {
@@ -16,6 +20,8 @@ import {
 
 import './refinements.css';
 import './features.css';
+import './layout-upgrade.css';
+import './admin-exports.css';
 
 class Catch extends React.Component {
   state = { error: null };
@@ -26,7 +32,10 @@ class Catch extends React.Component {
 
   render() {
     return this.state.error ? (
-      <div style={{ padding: 30, textAlign: 'center' }}>
+      <div style={{
+        padding: 30,
+        textAlign: 'center'
+      }}>
         <h2>Something went wrong</h2>
 
         <p style={{ margin: 20 }}>
@@ -66,10 +75,21 @@ function AdminGate() {
   }, []);
 
   if (loading) {
-    return <div className="loading">Checking access…</div>;
+    return (
+      <div className="loading">
+        Checking access…
+      </div>
+    );
   }
 
-  if (user?.admin) return <Admin />;
+  if (user?.admin) {
+    return (
+      <>
+        <Admin />
+        <AdminExports />
+      </>
+    );
+  }
 
   return (
     <div style={{
@@ -80,7 +100,9 @@ function AdminGate() {
       gap: 20,
       padding: 25
     }}>
-      <div className="nm-logo">NOLLYMOVIES</div>
+      <div className="nm-logo">
+        NOLLYMOVIES
+      </div>
 
       <h2>Administrator access</h2>
 
@@ -128,16 +150,22 @@ function PrivacyControls() {
     setOpen(false);
 
     if (value && previous !== 'yes') {
-      const path = location.pathname.match(/^\/movie\/(\d+)\/?$/);
+      const path = location.pathname.match(
+        /^\/movie\/(\d+)\/?$/
+      );
 
       const id = Number(
         path?.[1] ||
-        new URLSearchParams(location.search).get('movie')
+        new URLSearchParams(
+          location.search
+        ).get('movie')
       ) || null;
 
       track('page_view', { movie_id: id });
 
-      if (id) track('movie_click', { movie_id: id });
+      if (id) {
+        track('movie_click', { movie_id: id });
+      }
     }
   };
 
@@ -152,6 +180,7 @@ function PrivacyControls() {
 
       {open && (
         <div className="nm-privacy-banner">
+
           <h3>Your privacy choices</h3>
 
           <p>
@@ -159,16 +188,18 @@ function PrivacyControls() {
             movies people enjoy. We record page visits,
             playback activity, approximate location,
             device type and a temporary pseudonymous
-            IP identifier. We do not store full IP
-            addresses in our analytics database.
+            IP identifier.
           </p>
 
           <p>
-            Analytics are retained for up to 90 days.
-            You can decline without losing access to movies.
+            We do not store full IP addresses in our
+            analytics database. Analytics are retained
+            for up to 90 days. You can decline without
+            losing access to movies.
           </p>
 
           <div className="nm-privacy-buttons">
+
             <button
               className="btn primary"
               onClick={() => choose(true)}
@@ -183,9 +214,13 @@ function PrivacyControls() {
               Decline analytics
             </button>
 
-            <a className="btn" href="/?page=policy">
+            <a
+              className="btn"
+              href="/?page=policy"
+            >
               Privacy policy
             </a>
+
           </div>
         </div>
       )}
@@ -197,11 +232,14 @@ function LandingScreen() {
   useEffect(() => {
     track('page_view');
 
-    const page = new URLSearchParams(location.search).get('page');
+    const page = new URLSearchParams(
+      location.search
+    ).get('page');
 
     if (!page) {
       call('/settings').then(s => {
-        document.title = s.seo_title || 'NollyMovies';
+        document.title =
+          s.seo_title || 'NollyMovies';
 
         for (const [name, value] of [
           ['description', s.seo_description],
@@ -224,7 +262,9 @@ function LandingScreen() {
   }, []);
 
   const policy =
-    new URLSearchParams(location.search).get('page') === 'policy';
+    new URLSearchParams(
+      location.search
+    ).get('page') === 'policy';
 
   return (
     <>
@@ -232,6 +272,7 @@ function LandingScreen() {
 
       {policy && (
         <section className="nm-privacy-info">
+
           <h2>Optional website analytics</h2>
 
           <p>
@@ -239,31 +280,37 @@ function LandingScreen() {
             visits, movie selections, playback starts,
             viewing duration, approximate IP-based
             country and city, browser and device type.
-            These measurements help improve our catalogue.
           </p>
 
           <p>
             We use a daily pseudonymous IP identifier
-            rather than storing full IP addresses in
-            our analytics database. Hosting providers
-            may separately process IP addresses in
-            accordance with their own policies.
+            rather than storing full IP addresses.
+            Hosting providers may separately process
+            IP addresses according to their policies.
           </p>
 
           <p>
             Analytics are retained for up to 90 days
-            and are not linked to registered user identities.
-            You can change your preferences at any time.
-            Movie requests are stored with your account
-            so the administrator can manage them.
+            and are not linked to registered user
+            identities.
           </p>
+
+          <p>
+            You can change your privacy preferences
+            at any time. Movie requests are stored
+            with your account so the administrator
+            can manage them.
+          </p>
+
         </section>
       )}
     </>
   );
 }
 
-const params = new URLSearchParams(location.search);
+const params = new URLSearchParams(
+  location.search
+);
 
 const isAdmin = params.has('admin');
 
@@ -279,8 +326,13 @@ ReactDOM.createRoot(
       <AdminGate />
     ) : (
       <>
-        {isBrowse ? <App /> : <LandingScreen />}
+        {isBrowse
+          ? <App />
+          : <LandingScreen />}
+
         <PrivacyControls />
+
+        {isBrowse && <MovieAssistant />}
       </>
     )}
   </Catch>

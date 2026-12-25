@@ -1,30 +1,36 @@
 
-import { useEffect, useState } from 'react';
-import { call, API, headers } from './api.js';
+import { useEffect, useRef, useState } from 'react';
+import { call, API } from './api.js';
 import GoogleAuth from './GoogleAuth.jsx';
 import './account-tools.css';
 
 export default function AccountNotifications() {
-  const [open, setOpen] = useState(false);
-  const [user, setUser] = useState(null);
-  const [items, setItems] = useState([]);
-  const [unread, setUnread] = useState(0);
-  const [message, setMessage] = useState('');
+  const [open,setOpen] = useState(false);
+  const [user,setUser] = useState(null);
+  const [items,setItems] = useState([]);
+  const [unread,setUnread] = useState(0);
+  const [message,setMessage] = useState('');
 
-  const [reauth, setReauth] = useState(
+  const [reauth,setReauth] = useState(
     () => new URLSearchParams(
       location.search
     ).has('reauth')
   );
 
-  const [verifyToken, setVerifyToken] = useState(
+  const [verifyToken,setVerifyToken] = useState(
     () => new URLSearchParams(
       location.hash.slice(1)
     ).get('verify') || ''
   );
 
-  const [verified, setVerified] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [verified,setVerified] = useState(false);
+  const [busy,setBusy] = useState(false);
+
+  const refreshing = useRef(false);
+  const verificationFlow = useRef(false);
+  const previousToken = useRef(null);
+
+  verificationFlow.current = !!verifyToken || reauth;
 
   useEffect(() => {
     if (verifyToken) {
@@ -34,22 +40,53 @@ export default function AccountNotifications() {
         location.pathname + location.search
       );
     }
-  }, []);
+  },[]);
+
+  function clearAccount() {
+    setUser(null);
+    setItems([]);
+    setUnread(0);
+    setOpen(false);
+  }
+
+  function expired(token) {
+    if (localStorage.getItem('token') !== token) return;
+
+    localStorage.removeItem('token');
+
+    previousToken.current = null;
+    clearAccount();
+
+    if (!verificationFlow.current) {
+      location.reload();
+    }
+  }
 
   async function refresh() {
+    if (refreshing.current) return;
+
     const token = localStorage.getItem('token');
 
+    previousToken.current = token;
+
     if (!token) {
-      setUser(null);
-      setItems([]);
-      setUnread(0);
+      clearAccount();
       return;
     }
 
+    refreshing.current = true;
+
+    const headers = {
+      Authorization:`Bearer ${token}`
+    };
+
     try {
       const response = await fetch(
-        API + '/notifications',
-        { headers: headers() }
+        API+'/notifications',
+        {
+          headers,
+          cache:'no-store'
+        }
       );
 
       if (localStorage.getItem('token') !== token) {
@@ -57,8 +94,7 @@ export default function AccountNotifications() {
       }
 
       if (response.status === 401) {
-        localStorage.removeItem('token');
-        location.reload();
+        expired(token);
         return;
       }
 
@@ -66,37 +102,83 @@ export default function AccountNotifications() {
 
       const result = await response.json();
 
+      if (localStorage.getItem('token') !== token) {
+        return;
+      }
+
       setItems(result.items || []);
       setUnread(result.unread || 0);
 
-      const account = await call('/me');
+      const accountResponse = await fetch(
+        API+'/me',
+        {
+          headers,
+          cache:'no-store'
+        }
+      );
 
-      if (localStorage.getItem('token') === token) {
-        setUser(account);
+      if (localStorage.getItem('token') !== token) {
+        return;
+      }
+
+      if (accountResponse.status === 401) {
+        expired(token);
+        return;
+      }
+
+      if (accountResponse.ok) {
+        const account = await accountResponse.json();
+
+        if (localStorage.getItem('token') === token) {
+          setUser(account);
+        }
       }
 
     } catch {
-      // Temporary network failures do not sign users out.
+      // Temporary network failures do not
+      // automatically sign users out.
+
+    } finally {
+      refreshing.current = false;
     }
   }
 
   useEffect(() => {
     refresh();
 
-    const timer = setInterval(refresh, 30000);
+    const timer = setInterval(refresh,30000);
 
-    window.addEventListener('focus', refresh);
+    const tokenTimer = setInterval(() => {
+      const token = localStorage.getItem('token');
+
+      if (token !== previousToken.current) {
+        clearAccount();
+        refresh();
+      }
+    },1000);
+
+    window.addEventListener('focus',refresh);
+    window.addEventListener('storage',refresh);
 
     return () => {
       clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      clearInterval(tokenTimer);
+
+      window.removeEventListener('focus',refresh);
+      window.removeEventListener('storage',refresh);
     };
-  }, []);
+  },[]);
 
   async function markRead() {
     try {
-      await call('/notifications/read', 'POST');
-      await refresh();
+      await call('/notifications/read','POST');
+
+      setItems(old => old.map(n => ({
+        ...n,is_read:true
+      })));
+
+      setUnread(0);
+
     } catch (e) {
       setMessage(e.message);
     }
@@ -108,12 +190,12 @@ export default function AccountNotifications() {
     )) return;
 
     try {
-      await call(
-        '/account/reset-sessions',
-        'POST'
-      );
+      await call('/account/reset-sessions','POST');
 
       localStorage.removeItem('token');
+
+      clearAccount();
+
       location.reload();
 
     } catch (e) {
@@ -122,6 +204,8 @@ export default function AccountNotifications() {
   }
 
   async function verifyEmail() {
+    if (busy) return;
+
     setBusy(true);
     setMessage('');
 
@@ -129,13 +213,14 @@ export default function AccountNotifications() {
       await call(
         '/account/verify-email',
         'POST',
-        { token: verifyToken }
+        {token:verifyToken}
       );
 
       setVerified(true);
 
     } catch (e) {
       setMessage(e.message);
+
     } finally {
       setBusy(false);
     }
@@ -146,8 +231,29 @@ export default function AccountNotifications() {
 
     url.searchParams.delete('reauth');
 
-    history.replaceState({}, '', url.href);
+    history.replaceState({},'',url.href);
+
     setReauth(false);
+  }
+
+  function safeLink(link) {
+    if (
+      typeof link !== 'string' ||
+      !link.startsWith('/') ||
+      link.startsWith('//') ||
+      link.includes('\\')
+    ) return null;
+
+    try {
+      const url = new URL(link,location.origin);
+
+      return url.origin === location.origin
+        ? url.pathname + url.search + url.hash
+        : null;
+
+    } catch {
+      return null;
+    }
   }
 
   return (
@@ -157,9 +263,12 @@ export default function AccountNotifications() {
 
           <button
             className="account-bell"
+            title="Notifications"
             aria-label={`${unread} unread notifications`}
+            aria-expanded={open}
             onClick={() => {
               setOpen(!open);
+              setMessage('');
               refresh();
             }}
           >
@@ -173,7 +282,7 @@ export default function AccountNotifications() {
               strokeLinecap="round"
               strokeLinejoin="round"
             >
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>
             </svg>
 
             {unread > 0 && (
@@ -185,6 +294,7 @@ export default function AccountNotifications() {
 
           {open && (
             <div className="account-notification-panel">
+
               <div className="account-heading">
                 <h3>Notifications</h3>
 
@@ -206,7 +316,10 @@ export default function AccountNotifications() {
               <div className="account-profile">
                 <strong>{user.name}</strong>
                 <small>{user.email}</small>
-                <span>{user.role || 'member'}</span>
+
+                <span>
+                  {user.role || 'member'}
+                </span>
               </div>
 
               {user.verification_deadline && (
@@ -231,8 +344,9 @@ export default function AccountNotifications() {
                   </button>
 
                   <small>
-                    For other email addresses, use the
-                    verification email sent by the administrator.
+                    If your email cannot be verified
+                    through Google, use the verification
+                    email sent by the administrator.
                   </small>
                 </div>
               )}
@@ -243,36 +357,34 @@ export default function AccountNotifications() {
                 </p>
               )}
 
-              {items.map(n => (
-                <div
-                  key={n.id}
-                  className={
-                    'account-notification-item ' +
-                    (n.is_read ? '' : 'unread')
-                  }
-                >
-                  <strong>{n.title}</strong>
-                  <p>{n.message}</p>
+              {items.map(n => {
+                const link = safeLink(n.link);
 
-                  <small>
-                    {new Date(
-                      n.created_at
-                    ).toLocaleString()}
-                  </small>
+                return (
+                  <div
+                    key={n.id}
+                    className={'account-notification-item '+
+                      (n.is_read ? '' : 'unread')}
+                  >
+                    <strong>{n.title}</strong>
+                    <p>{n.message}</p>
 
-                  {n.link && n.link.startsWith('/') &&
-                    !n.link.startsWith('//') && (
-                    <a
-                      className="btn"
-                      href={n.link}
-                    >
-                      {n.link.startsWith('/movie/')
-                        ? 'Watch movie'
-                        : 'Continue'}
-                    </a>
-                  )}
-                </div>
-              ))}
+                    <small>
+                      {new Date(
+                        n.created_at
+                      ).toLocaleString()}
+                    </small>
+
+                    {link && (
+                      <a className="btn" href={link}>
+                        {link.startsWith('/movie/')
+                          ? 'Watch movie'
+                          : 'Continue'}
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
 
               <button
                 className="account-reset"
@@ -282,6 +394,7 @@ export default function AccountNotifications() {
               </button>
 
               {message && <p>{message}</p>}
+
             </div>
           )}
         </div>
@@ -300,11 +413,18 @@ export default function AccountNotifications() {
       {verifyToken && (
         <div className="overlay top">
           <div className="modal account-modal dash-form">
+
+            <div className="nm-logo">
+              NOLLYMOVIES
+            </div>
+
             <h2>Email verification</h2>
 
             {verified ? (
               <>
-                <p>Your email has been verified.</p>
+                <p>
+                  Your email has been verified successfully.
+                </p>
 
                 <button
                   className="btn primary"
@@ -341,6 +461,7 @@ export default function AccountNotifications() {
             >
               Close
             </button>
+
           </div>
         </div>
       )}

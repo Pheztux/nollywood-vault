@@ -120,6 +120,7 @@ export default function Admin({user}) {
           'Import Movies',
           'Collections',
           'Analytics',
+          'Campaign Links',
           'Users',
           'Requests',
           'SEO',
@@ -960,7 +961,11 @@ const [tab,setTab] = useState(
           </div>
         )}
 
-        {manager && tab === 'Users' && (
+        {manager && tab === 'Campaign Links' && (
+  <CampaignLinkGenerator/>
+)}
+
+{manager && tab === 'Users' && (
           <UsersPanel key={panelVersion} user={user}/>
         )}
 

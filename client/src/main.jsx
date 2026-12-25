@@ -424,7 +424,12 @@ ReactDOM.createRoot(
       <AdminGate/>
     ) : (
       <>
-        {isBrowse ? <App/> : <LandingScreen/>}
+        {params.has('page')
+  ? <PublicPages/>
+  : isBrowse
+    ? <App/>
+    : <LandingScreen/>
+}
 
         <PrivacyControls/>
 

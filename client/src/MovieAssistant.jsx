@@ -3,61 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { call } from './api.js';
 import './assistant.css';
 
-const CONSENT_KEY = 'nm-smart-chat';
+const CONSENT = 'nm-smart-chat';
 
-const suggestions = [
-  '🎬 What should I watch tonight?',
-  '🔥 What is trending right now?',
-  '💕 Best movies for date night',
-  '😂 I need something funny',
-  '⭐ Show me Chidi Dike movies',
-  '🍿 Surprise me'
-];
-
-const actors = [
-  'Chidi Dike',
-  'Ruth Kadiri',
-  'Maurice Sam',
-  'Omoni Oboli',
-  'Uchenna Mbunabo',
-  'Bimbo Ademoye',
-  'Nadia Buari',
-  'Sonia Uche',
-  'Eronini Osinachim',
-  'Clinton Joshua',
-  'Daniel Etim Effiong',
-  'Bolanle Ninalowo',
-  'Frederick Leonard',
-  'Destiny Etiko',
-  'Ebube Obio',
-  'Regina Daniels',
-  'Mercy Johnson',
-  'Funke Akindele',
-  'Timini Egbuson'
-];
-
-const genreMap = [
-  ['Romance', /romance|romantic|date night|love stor/],
-  ['Comedy', /funny|comedy|laugh|hilarious/],
-  ['Drama', /drama|emotional|sad|heartbreak/],
-  ['Thriller', /thriller|suspense|mystery/],
-  ['Action', /action|fight/],
-  ['Family', /family|children/],
-  ['Horror', /horror|scary/],
-  ['Crime', /crime|detective/],
-  ['Fantasy', /fantasy|magic/],
-  ['Adventure', /adventure/]
-];
-
-const stopWords = new Set([
-  'show','me','movie','movies','film','films',
-  'a','an','the','of','to','for','with','what',
-  'should','watch','some','find','please',
-  'about','want','like','give','best','something',
-  'i','now','and','from','her','his','their',
-  'more','can','you','recommend','nollywood',
-  'latest','new','tonight','starring','channel'
-]);
+const list = value => Array.isArray(value) ? value : [];
 
 const normal = value => String(value || '')
   .toLowerCase()
@@ -65,471 +13,595 @@ const normal = value => String(value || '')
   .replace(/\s+/g, ' ')
   .trim();
 
-const array = value =>
-  Array.isArray(value) ? value : [];
+const title = m => String(
+  m?.title || 'Untitled movie'
+).split('|')[0].trim();
 
-const title = movie =>
-  String(movie.title || 'Untitled movie')
-    .split('|')[0].trim();
+const number = value =>
+  new Intl.NumberFormat('en').format(Number(value));
 
-const words = value => normal(value)
-  .split(' ')
-  .filter(w => w.length > 1 && !stopWords.has(w));
+const compact = value =>
+  new Intl.NumberFormat('en', {
+    notation:'compact',
+    maximumFractionDigits:1
+  }).format(Number(value));
 
-function getConsent() {
-  try {
-    return localStorage.getItem(CONSENT_KEY) === 'yes';
-  } catch {
-    return false;
-  }
-}
+const genres = [
+  ['Romance', /romance|romantic|love|date night/],
+  ['Comedy', /comedy|funny|laugh|humou?r/],
+  ['Drama', /drama|emotional|heartbreak/],
+  ['Thriller', /thriller|suspense|mystery/],
+  ['Action', /action|fight/],
+  ['Family', /family|children/],
+  ['Crime', /crime|detective/],
+  ['Horror', /horror|scary/],
+  ['Fantasy', /fantasy|magic/],
+  ['Adventure', /adventure/]
+];
 
-function synopsis(movie) {
-  const description = String(
-    movie.curated_synopsis || movie.synopsis || ''
+const knownActors = [
+  'Chidi Dike',
+  'Ruth Kadiri',
+  'Maurice Sam',
+  'Bimbo Ademoye',
+  'Omoni Oboli',
+  'Sonia Uche',
+  'Clinton Joshua',
+  'Uche Montana',
+  'Funke Akindele',
+  'Timini Egbuson',
+  'Destiny Etiko',
+  'Frederick Leonard',
+  'Mercy Johnson',
+  'Ebube Obio',
+  'Eronini Osinachim'
+];
+
+const suggestions = [
+  '🎬 What should I watch tonight?',
+  '🔥 What is trending?',
+  '💕 Recommend a romantic movie',
+  '😂 I need something funny',
+  '⭐ Chidi Dike movies',
+  '🍿 Surprise me'
+];
+
+const stop = new Set([
+  'show','me','movie','movies','film','films',
+  'the','a','an','with','from','for','and','of',
+  'please','want','watch','can','you','find',
+  'recommend','i','some','about','nollywood',
+  'something','best','give','to'
+]);
+
+function synopsis(m) {
+  const text = String(
+    m.curated_synopsis || m.synopsis || ''
   )
-    .replace(/https?:\S+|#\w+/g, '')
+    .replace(/https?:\S+|#\w+/g,'')
     .split('\n')
     .filter(line =>
       !/subscribe|copyright|follow us|instagram|facebook/i.test(line)
     )
     .join(' ')
-    .replace(/\s+/g, ' ')
+    .replace(/\s+/g,' ')
     .trim();
 
-  return description.length > 320
-    ? description.slice(0, 320)
-        .replace(/\s+\S*$/, '') + '…'
-    : description || 'Discover this movie on NollyMovies.';
+  return text.length > 360
+    ? text.slice(0,360).replace(/\s+\S*$/,'')+'…'
+    : text;
 }
 
-function compact(value) {
-  return new Intl.NumberFormat('en', {
-    notation: 'compact',
-    maximumFractionDigits: 1
-  }).format(Number(value));
-}
-
-function shuffle(items) {
-  const result = [...items];
-
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-
-    [result[i], result[j]] = [result[j], result[i]];
+function savedConsent() {
+  try {
+    return localStorage.getItem(CONSENT) || '';
+  } catch {
+    return '';
   }
-
-  return result;
 }
 
-function localIntent(question, names, previous) {
+function chooseMovies({
+  question, movies, collections, trending,
+  previous, preference, seen, reference
+}) {
   const q = normal(question);
 
-  const actor = names.find(name =>
-    q.includes(normal(name))
-  ) || (
-    /\b(her|his|their)\b/.test(q)
-      ? previous?.actor || ''
-      : ''
+  const groups = new Map(
+    collections.map(c => [String(c.id),c.name])
   );
 
-  const genres = genreMap
-    .filter(([, pattern]) => pattern.test(q))
-    .map(([genre]) => genre);
+  const popular = new Map(
+    trending.map(t => [String(t.movie_id),t])
+  );
 
-  let intent = 'search';
+  const watches = m =>
+    Number(popular.get(String(m.id))?.watches || 0);
 
-  if (/surprise|random|something different/.test(q)) {
-    intent = 'random';
-  } else if (/more like|similar/.test(q)) {
-    intent = 'similar';
-  } else if (
-    /^(more|show me more|another one|more movies)$/.test(q)
+  const starts = m =>
+    Number(popular.get(String(m.id))?.starts || 0);
+
+  const ranking = (a,b) =>
+    watches(b)-watches(a) ||
+    starts(b)-starts(a) ||
+    Number(b.id)-Number(a.id);
+
+  const ranked = [...movies].sort(ranking);
+
+  const actors = [...new Set([
+    ...knownActors,
+    ...movies.flatMap(m =>
+      list(m.cast_members).map(p => p.name)
+    )
+  ].filter(Boolean))];
+
+  let actor = actors.find(a =>
+    q.includes(normal(a))
+  ) || '';
+
+  let genre = genres.find(
+    ([,pattern]) => pattern.test(q)
+  )?.[0] || '';
+
+  const one = /\b(top\s*(1|one)|number one|just one|pick one|best one|single movie)\b/.test(q);
+
+  const more = /^(show me more|more|another one|another movie|more movies|show me another)$/.test(q);
+
+  const why = /^(why|why this movie|why this one|why that one|why do you recommend it)$/.test(q);
+
+  const castQuestion =
+    /who stars|who is in it|who acts|who are the actors|^cast$/.test(q);
+
+  const plotQuestion =
+    /what is it about|what s it about|tell me about it|storyline|^plot$/.test(q);
+
+  const statsQuestion =
+    /how popular|how many views|how many watches|view count/.test(q);
+
+  const similar = Boolean(reference) ||
+    /more like|similar/.test(q);
+
+  const random = /surprise|random|something different/.test(q);
+
+  const trend = /trending|most watched|popular/.test(q);
+
+  const latest = /latest|recently added|new releases/.test(q);
+
+  const broad = /tonight|recommend|what should i watch|suggest a movie/.test(q);
+
+  const source = /official channel|production channel|channel only/.test(q)
+    ? 'channel'
+    : /starring|featuring/.test(q)
+      ? 'cast'
+      : 'all';
+
+  if (
+    one || more || why || castQuestion ||
+    plotQuestion || statsQuestion ||
+    /\b(her|his|their)\b/.test(q)
   ) {
-    intent = 'more';
-  } else if (/trending|popular/.test(q)) {
-    intent = 'trending';
-  } else if (
-    /latest|new releases|recent movies/.test(q)
-  ) {
-    intent = 'latest';
-  } else if (genres.length) {
-    intent = 'mood';
-  } else if (
-    /tonight|recommend|what should i watch/.test(q)
-  ) {
-    intent = 'recommend';
+    actor = actor || preference.actor || '';
+    genre = genre || preference.genre || '';
   }
 
+  if (
+    (why || castQuestion || plotQuestion || statsQuestion) &&
+    previous.length
+  ) {
+    return {
+      items:[previous[0]],
+      actor,
+      genre,
+      reason:'previous recommendation',
+      type:castQuestion ? 'cast'
+        : plotQuestion ? 'plot'
+        : statsQuestion ? 'stats'
+        : 'why'
+    };
+  }
+
+  let pool = ranked;
+
+  if (one && previous.length && !trend) {
+    pool = [...previous].sort(ranking);
+
+  } else if (random) {
+    pool = [...movies]
+      .filter(m => !seen.includes(String(m.id)));
+
+    for (let i=pool.length-1;i>0;i--) {
+      const j = Math.floor(Math.random()*(i+1));
+      [pool[i],pool[j]] = [pool[j],pool[i]];
+    }
+
+  } else if (similar) {
+    const base = reference || previous[0];
+
+    if (base) {
+      pool = ranked.filter(m =>
+        m.id !== base.id && (
+          normal(m.genre) === normal(base.genre) ||
+          (
+            m.channel_id &&
+            m.channel_id === base.channel_id
+          )
+        )
+      );
+    }
+
+  } else if (actor) {
+    const name = normal(actor);
+
+    pool = ranked.filter(m => {
+
+      const cast = normal(
+        list(m.cast_members)
+          .map(p => p.name).join(' ')
+      );
+
+      const channel = normal(m.channel_name);
+
+      const collection = normal(
+        list(m.collection_ids)
+          .map(id => groups.get(String(id)))
+          .join(' ')
+      );
+
+      if (source === 'channel') {
+        return channel.includes(name);
+      }
+
+      if (source === 'cast') {
+        return cast.includes(name);
+      }
+
+      return [
+        cast,
+        channel,
+        collection,
+        normal(m.title),
+        normal(m.synopsis)
+      ].some(v => v.includes(name)) ||
+      (
+        name === 'chidi dike' &&
+        m.is_chidi_dike
+      );
+    });
+
+  } else if (
+    !genre && !trend && !latest &&
+    !broad && !one && !more
+  ) {
+    const terms = q.split(' ')
+      .filter(w => w.length > 1 && !stop.has(w));
+
+    pool = ranked.filter(m => {
+      const text = normal([
+        m.title,
+        m.channel_name,
+        m.genre,
+        m.synopsis,
+        ...list(m.cast_members).map(p => p.name),
+        ...list(m.collection_ids)
+          .map(id => groups.get(String(id)))
+      ].join(' '));
+
+      return terms.length > 0 &&
+        terms.every(w => text.includes(w));
+    });
+  }
+
+  let approximate = false;
+
+  if (genre && !one && !similar && !random) {
+
+    const pattern = genres.find(
+      ([name]) => name === genre
+    )?.[1];
+
+    const exact = pool.filter(m =>
+      pattern?.test(normal(m.genre))
+    );
+
+    if (exact.length) {
+      pool = exact;
+
+    } else {
+      const possible = pool.filter(m =>
+        pattern?.test(normal([
+          m.title,
+          m.curated_synopsis,
+          m.synopsis
+        ].join(' ')))
+      );
+
+      pool = possible;
+      approximate = true;
+    }
+  }
+
+  if (trend) {
+    pool = pool.filter(m =>
+      watches(m) > 0 || starts(m) > 0
+    );
+  }
+
+  if (latest) {
+    pool = [...pool].sort((a,b) =>
+      Number(b.id)-Number(a.id)
+    );
+  }
+
+  if (more) {
+    pool = pool.filter(m =>
+      !seen.includes(String(m.id))
+    );
+  }
+
+  const count = one ? 1 : 3;
+
   return {
-    intent,
+    items:pool.slice(0,count),
     actor,
-    genres,
-
-    source: /official channel|production channel|channel only/.test(q)
-      ? 'channel'
-      : /starring|featuring/.test(q)
-        ? 'cast'
-        : 'all',
-
-    keywords: actor
-      ? words(actor)
-      : intent === 'search'
-        ? words(q)
-        : []
+    genre,
+    approximate,
+    type:one ? 'top'
+      : random ? 'random'
+      : trend ? 'trending'
+      : latest ? 'latest'
+      : 'search',
+    reason:one ? 'top pick from matching candidates'
+      : approximate ? 'possible theme match'
+      : trend ? 'recent website viewing activity'
+      : latest ? 'recently added catalogue entries'
+      : actor ? 'actor or channel match'
+      : genre ? 'genre match'
+      : 'catalogue recommendation'
   };
 }
 
-function searchMovies(
-  movies,
-  trending,
-  collections,
-  intent,
-  previousResults,
-  reference,
-  excluded
-) {
-  const rank = new Map(
-    trending.map((item, index) => [
-      String(item.movie_id),
-      trending.length - index
-    ])
-  );
+function localReply(result, stats, question) {
+  const movie = result.items[0];
 
-  const popularity = movie =>
-    rank.get(String(movie.id)) || 0;
-
-  const collectionNames = new Map(
-    collections.map(c => [String(c.id), c.name])
-  );
-
-  const available = movies.filter(m =>
-    !excluded.includes(String(m.id))
-  );
-
-  const ranked = [...available].sort((a, b) =>
-    popularity(b) - popularity(a)
-  );
-
-  if (intent.intent === 'random') {
-    return shuffle(available).slice(0, 5);
+  if (!movie) {
+    return result.genre
+      ? `I couldn't find a confirmed ${result.genre.toLowerCase()} match right now. Some movies may not have complete genre information. Would you like to try an actor or another category?`
+      : 'I haven’t found a matching film yet. Tell me an actor, a scene you remember or the type of story you enjoy.';
   }
 
-  if (
-    intent.intent === 'trending' &&
-    !intent.actor &&
-    !intent.genres.length
-  ) {
-    return ranked.filter(m => popularity(m)).slice(0, 5);
+  const metric = stats.find(
+    s => Number(s.id) === Number(movie.id)
+  );
+
+  if (result.type === 'cast') {
+    const names = list(movie.cast_members)
+      .map(p => p.name).filter(Boolean);
+
+    return names.length
+      ? `${title(movie)} has ${names.join(', ')} listed in its cast.`
+      : `The complete cast of ${title(movie)} has not been verified in our catalogue yet.`;
   }
 
-  if (
-    intent.intent === 'latest' &&
-    !intent.actor &&
-    !intent.genres.length
-  ) {
-    return [...available]
-      .sort((a, b) => Number(b.id) - Number(a.id))
-      .slice(0, 5);
+  if (result.type === 'plot') {
+    return synopsis(movie) ||
+      `We haven't added a detailed synopsis for ${title(movie)} yet.`;
   }
 
-  if (
-    intent.intent === 'recommend' &&
-    !intent.actor &&
-    !intent.genres.length &&
-    !intent.keywords.length
-  ) {
-    const picked = [];
-    const usedGenres = new Set();
-
-    for (const movie of ranked) {
-      if (!usedGenres.has(movie.genre)) {
-        picked.push(movie);
-        usedGenres.add(movie.genre);
-      }
-
-      if (picked.length === 5) break;
-    }
-
-    for (const movie of ranked) {
-      if (picked.length === 5) break;
-
-      if (!picked.some(m => m.id === movie.id)) {
-        picked.push(movie);
-      }
-    }
-
-    return picked;
+  if (result.type === 'stats') {
+    return `Here's the viewing information available for ${title(movie)}. I've kept our website activity separate from its YouTube popularity.`;
   }
 
-  const related = reference
-    ? [reference]
-    : previousResults;
+  if (result.type === 'top' || result.type === 'why') {
+    const reason = metric?.watches > 0
+      ? `It recorded ${number(metric.watches)} qualified watches on NollyMovies over the past seven days.`
+      : 'Our recent viewing data is limited, so this is a catalogue-based recommendation rather than a verified popularity ranking.';
 
-  const wantedGenres = intent.intent === 'similar'
-    ? related.map(m => m.genre)
-    : intent.genres;
+    return `My pick is ${title(movie)}. ${reason} ${
+      result.genre
+        ? `It is one of the candidates matching your interest in ${result.genre.toLowerCase()}.`
+        : ''
+    }`;
+  }
 
-  const keywords = array(intent.keywords).flatMap(words);
+  if (result.approximate) {
+    return `I found a few films whose descriptions suggest ${result.genre.toLowerCase()} themes. Their genre labels aren't confirmed, but they may be worth exploring.`;
+  }
 
-  return available.map(movie => {
-    const cast = normal(
-      array(movie.cast_members)
-        .map(p => p.name)
-        .join(' ')
-    );
+  if (result.actor) {
+    return `Great choice! Here are ${result.items.length} films associated with ${result.actor} in our catalogue. Check the individual cast and channel information below.`;
+  }
 
-    const groups = normal(
-      array(movie.collection_ids)
-        .map(id => collectionNames.get(String(id)))
-        .join(' ')
-    );
+  if (result.type === 'trending') {
+    return 'These are among the films receiving recent playback activity on NollyMovies. Want me to narrow them down to one?';
+  }
 
-    const channel = normal(
-      movie.channel_name || movie.channel
-    );
+  if (result.genre) {
+    return `You're in the mood for ${result.genre.toLowerCase()}! I've found some options for you. Which one catches your interest?`;
+  }
 
-    const movieTitle = normal(movie.title);
+  return `I've picked ${result.items.length} films for you. I can also explain my top choice, compare them or help you find something different.`;
+}
 
-    const description = normal(
-      [
-        movie.synopsis,
-        movie.curated_synopsis,
-        movie.seo_keywords,
-        movie.tags
-      ].flat().join(' ')
-    );
+function MovieResult({movie,stats,onAsk,busy}) {
 
-    const person = normal(intent.actor);
+  const metric = stats.find(
+    s => Number(s.id) === Number(movie.id)
+  );
 
-    let score = 0;
+  return (
+    <article className="nolly-result">
 
-    if (person) {
-      const channelMatch = channel.includes(person);
-      const castMatch = cast.includes(person);
+      <a href={`/?browse&movie=${movie.id}`}>
+        {title(movie)}
+        {movie.year ? ` (${movie.year})` : ''}
+      </a>
 
-      if (
-        intent.source === 'channel' &&
-        !channelMatch
-      ) return { movie, score: 0 };
+      {(movie.backdrop || movie.poster) && (
+        <img
+          src={movie.backdrop || movie.poster}
+          alt={title(movie)}
+          loading="lazy"
+        />
+      )}
 
-      if (
-        intent.source === 'cast' &&
-        !castMatch
-      ) return { movie, score: 0 };
+      <small className="nolly-genre">
+        {movie.genre || 'Nollywood'}
+      </small>
 
-      if (castMatch) score += 60;
-      if (channelMatch) score += 45;
-      if (groups.includes(person)) score += 50;
-      if (movieTitle.includes(person)) score += 35;
-      if (description.includes(person)) score += 20;
+      {!!movie.channel_name && (
+        <small>{movie.channel_name}</small>
+      )}
 
-      if (
-        person === 'chidi dike' &&
-        movie.is_chidi_dike
-      ) score += 60;
+      {metric && (
+        <div style={{
+          padding:10,
+          background:'#141e2e',
+          borderRadius:8,
+          fontSize:12
+        }}>
+          <strong>NollyMovies · Last 7 days</strong>
+          <p>
+            {number(metric.starts)} playback starts
+            {' · '}
+            {number(metric.watches)} qualified watches
+          </p>
+        </div>
+      )}
 
-      if (!score) return { movie, score: 0 };
+      {movie.youtube_views != null && (
+        <small style={{color:'#ffbc32'}}>
+          ▶ {compact(movie.youtube_views)} YouTube views
+        </small>
+      )}
 
-    } else if (keywords.length) {
-      const combined = [
-        cast, groups, channel,
-        movieTitle, description
-      ].join(' ');
+      {synopsis(movie) && <p>{synopsis(movie)}</p>}
 
-      if (!keywords.every(word =>
-        combined.includes(word)
-      )) {
-        return { movie, score: 0 };
-      }
+      {!!list(movie.cast_members).length && (
+        <small>
+          Cast: {list(movie.cast_members)
+            .map(p => p.name).join(', ')}
+        </small>
+      )}
 
-      for (const word of keywords) {
-        if (movieTitle.includes(word)) score += 20;
-        if (cast.includes(word)) score += 25;
-        if (groups.includes(word)) score += 18;
-        if (channel.includes(word)) score += 12;
-        if (description.includes(word)) score += 5;
-      }
-    }
+      <div className="nolly-actions">
 
-    if (wantedGenres.length) {
-      const genreMatches = wantedGenres.some(g =>
-        normal(g) === normal(movie.genre)
-      );
+        <a href={`/?browse&movie=${movie.id}`}>
+          ▶ Watch movie
+        </a>
 
-      if (!genreMatches && intent.intent !== 'similar') {
-        return { movie, score: 0 };
-      }
+        <button
+          disabled={busy}
+          onClick={() => onAsk(
+            `More like ${title(movie)}`,movie
+          )}
+        >
+          More like this
+        </button>
 
-      if (genreMatches) score += 30;
-    }
-
-    if (intent.intent === 'similar') {
-      if (related.some(m => m.id === movie.id)) {
-        return { movie, score: 0 };
-      }
-
-      for (const other of related) {
-        if (
-          movie.channel_id &&
-          movie.channel_id === other.channel_id
-        ) score += 10;
-
-        score += array(movie.collection_ids)
-          .filter(id =>
-            array(other.collection_ids)
-              .map(String)
-              .includes(String(id))
-          ).length * 15;
-      }
-    }
-
-    return { movie, score };
-  })
-    .filter(item => item.score > 0)
-    .sort((a, b) =>
-      b.score - a.score ||
-      (
-        intent.intent === 'latest'
-          ? Number(b.movie.id) - Number(a.movie.id)
-          : popularity(b.movie) - popularity(a.movie)
-      )
-    )
-    .slice(0, 5)
-    .map(item => item.movie);
+      </div>
+    </article>
+  );
 }
 
 export default function MovieAssistant() {
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState('search');
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const [query, setQuery] = useState('');
-  const [movies, setMovies] = useState([]);
-  const [collections, setCollections] = useState([]);
-  const [trending, setTrending] = useState([]);
+  const [open,setOpen] = useState(false);
+  const [settings,setSettings] = useState(false);
+  const [consent,setConsent] = useState(savedConsent);
+  const [config,setConfig] = useState({enabled:false});
 
-  const [config, setConfig] = useState({
-    enabled: false
-  });
+  const [movies,setMovies] = useState([]);
+  const [collections,setCollections] = useState([]);
+  const [trending,setTrending] = useState([]);
 
-  const [smart, setSmart] = useState(getConsent);
-  const [messages, setMessages] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [thinking, setThinking] = useState(false);
-  const [error, setError] = useState('');
+  const [query,setQuery] = useState('');
+  const [messages,setMessages] = useState([]);
+  const [loading,setLoading] = useState(false);
+  const [thinking,setThinking] = useState(false);
+  const [error,setError] = useState('');
 
-  const [first, setFirst] = useState('');
-  const [second, setSecond] = useState('');
-
-  const [signedIn, setSignedIn] = useState(false);
+  const [compareMode,setCompareMode] = useState(false);
+  const [first,setFirst] = useState('');
+  const [second,setSecond] = useState('');
 
   const busy = useRef(false);
-  const lastIntent = useRef(null);
-  const previousResults = useRef([]);
+  const previous = useRef([]);
   const seen = useRef([]);
-  const context = useRef('');
-  const content = useRef(null);
-  const lastQuestion = useRef(null);
-
-  async function load() {
-    setLoading(true);
-    setError('');
-
-    setSignedIn(Boolean(
-      localStorage.getItem('token')
-    ));
-
-    try {
-      const [m, c, t, settings] = await Promise.all([
-        call('/movies'),
-        call('/collections').catch(() => []),
-        call('/trending').catch(() => []),
-        call('/assistant/config').catch(() => ({
-          enabled: false
-        }))
-      ]);
-
-      if (!Array.isArray(m)) {
-        throw new Error('Catalogue unavailable');
-      }
-
-      setMovies(m);
-      setCollections(array(c));
-      setTrending(array(t));
-      setConfig(settings);
-      setLoading(false);
-
-      call('/catalogue-meta')
-        .then(data => {
-          setMovies(old => old.map(movie => ({
-            ...movie,
-            ...(data.movies?.[movie.id] || {})
-          })));
-        })
-        .catch(() => {});
-
-    } catch {
-      setError('Unable to load movies. Please try again.');
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (open) load();
-  }, [open]);
+  const preference = useRef({actor:'',genre:''});
+  const history = useRef([]);
+  const scroll = useRef(null);
 
   useEffect(() => {
     if (!open) return;
 
-    const timer = setInterval(() => {
-      setSignedIn(Boolean(
-        localStorage.getItem('token')
-      ));
-    }, 1000);
+    let active = true;
 
-    return () => clearInterval(timer);
-  }, [open]);
+    setLoading(true);
+    setError('');
+
+    Promise.all([
+      call('/movies'),
+      call('/collections').catch(() => []),
+      call('/trending').catch(() => []),
+      call('/catalogue-meta').catch(() => ({movies:{}})),
+      call('/assistant/config').catch(() => ({enabled:false}))
+    ]).then(([m,c,t,meta,conf]) => {
+
+      if (!active) return;
+
+      setMovies(list(m).map(movie => ({
+        ...movie,
+        ...(meta.movies?.[movie.id] || {})
+      })));
+
+      setCollections(list(c));
+      setTrending(list(t));
+      setConfig(conf);
+
+    }).catch(() => {
+      if (active) {
+        setError('Could not load movies. Reopen the chat to retry.');
+      }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+
+    return () => { active = false; };
+
+  },[open]);
 
   useEffect(() => {
-    if (!content.current) return;
-
-    if (thinking) {
-      content.current.scrollTop =
-        content.current.scrollHeight;
-    } else if (lastQuestion.current) {
-      content.current.scrollTop +=
-        lastQuestion.current.getBoundingClientRect().top -
-        content.current.getBoundingClientRect().top - 10;
+    if (scroll.current) {
+      scroll.current.scrollTop =
+        scroll.current.scrollHeight;
     }
-  }, [messages, thinking]);
+  },[messages,thinking]);
 
-  function changeSmart(value) {
-    setSmart(value);
+  function changeConsent(value) {
+    setConsent(value);
 
     try {
-      localStorage.setItem(
-        CONSENT_KEY,
-        value ? 'yes' : 'no'
-      );
+      localStorage.setItem(CONSENT,value);
     } catch {}
+
+    setSettings(false);
   }
 
-  function reply(text, results = [], followups = []) {
+  function reply(text,items=[],stats=[],followups=[]) {
     setMessages(old => [
       ...old,
       {
-        type: 'assistant',
+        type:'assistant',
         text,
-        results,
+        items,
+        stats,
         followups
       }
     ]);
   }
 
-  async function ask(value, reference = null) {
+  async function ask(value,reference=null) {
     const question = String(value || '')
-      .trim().slice(0, 600);
+      .trim().slice(0,600);
 
     if (!question || busy.current || loading) return;
 
@@ -539,60 +611,30 @@ export default function MovieAssistant() {
     setError('');
 
     setMessages(old => [
-      ...old,
-      { type: 'user', text: question }
+      ...old,{type:'user',text:question}
     ]);
 
-    if (/^(hi|hello|hey|howdy|good morning|good evening|good afternoon|how are you)$/.test(q)) {
+    if (/^(hi|hello|hey|good morning|good evening|how are you)$/.test(q)) {
       reply(
-        'Hey there! 👋 I’m delighted you stopped by. Tell me what kind of Nollywood movie you are in the mood for today!',
-        [],
-        [
-          'Romantic movies',
-          'Something funny',
-          'Chidi Dike movies',
-          'What is trending?'
-        ]
+        'Hey! 👋 What are we watching today? A little romance, something hilarious or an emotional Nollywood drama?',
+        [],[],
+        ['Romance','Comedy','Chidi Dike movies']
       );
-
       return;
     }
 
-    if (/^(thanks|thank you|nice|great|cool|okay|ok)$/.test(q)) {
+    if (/^(thanks|thank you|great|cool|nice|okay)$/.test(q)) {
       reply(
-        'You’re very welcome! 😊 Ready for another great movie?',
-        [],
-        ['Surprise me', 'Show me more']
+        'Anytime! 😊 Let me know when you need another movie.',
+        [],[],
+        ['Surprise me','Show me more']
       );
-
-      return;
-    }
-
-    if (/^who are you$|what can you do|^help$/.test(q)) {
-      reply(
-        'I’m Nolly AI, your Nollywood movie companion! I can recommend films, find actors and channels, match your mood and compare movies in our catalogue.',
-        [],
-        ['Recommend a movie', 'Compare movies']
-      );
-
       return;
     }
 
     if (/\bcompare\b/.test(q)) {
-      setMode('compare');
-
-      reply(
-        'Let’s compare! 📊 Choose two movies and I will show you how they differ using the information available on NollyMovies.'
-      );
-
-      return;
-    }
-
-    if (!movies.length) {
-      reply(
-        'Our movie catalogue is currently unavailable. Please try again shortly.'
-      );
-
+      setCompareMode(true);
+      reply('Choose two films and I’ll compare their available information.');
       return;
     }
 
@@ -600,206 +642,98 @@ export default function MovieAssistant() {
     setThinking(true);
 
     try {
-      const names = [...new Set([
-        ...actors,
-        ...movies.flatMap(m =>
-          array(m.cast_members)
-            .map(p => p.name)
-            .filter(Boolean)
-        )
-      ])].sort((a, b) => b.length - a.length);
-
-      let intent = localIntent(
+      const result = chooseMovies({
         question,
-        names,
-        lastIntent.current
+        movies,
+        collections,
+        trending,
+        previous:previous.current,
+        preference:preference.current,
+        seen:seen.current,
+        reference
+      });
+
+      const items = result.items;
+
+      const stats = items.length
+        ? await call(
+            '/assistant/stats?ids='+
+            items.map(m => m.id).join(',')
+          ).catch(() => [])
+        : [];
+
+      let text = localReply(
+        result,list(stats),question
       );
 
-      if (reference) {
-        intent = {
-          intent: 'similar',
-          actor: '',
-          source: 'all',
-          genres: [reference.genre],
-          keywords: []
-        };
-      }
-
-      const more = intent.intent === 'more';
-
-      if (more) {
-        intent = lastIntent.current || {
-          intent: 'recommend',
-          actor: '',
-          source: 'all',
-          genres: [],
-          keywords: []
-        };
-      }
+      const factual = [
+        'cast','plot','stats','top','why'
+      ].includes(result.type);
 
       if (
-        smart &&
         config.enabled &&
+        consent === 'yes' &&
         localStorage.getItem('token') &&
-        !reference &&
-        !more &&
-        !intent.actor
+        !factual
       ) {
         try {
-          const ai = await call(
-            '/assistant/interpret',
+          const answer = await call(
+            '/assistant/chat',
             'POST',
             {
-              message: question,
-              context: context.current,
-              externalConsent: true
+              message:question,
+              history:history.current.slice(-5),
+              movieIds:items.map(m => m.id),
+              selectionReason:result.reason,
+              externalConsent:true
             }
           );
 
-          intent = {
-            ...intent,
-            intent: ai.intent || intent.intent,
-
-            genres: array(ai.genres).length
-              ? ai.genres
-              : intent.genres,
-
-            keywords: array(ai.keywords).length
-              ? ai.keywords
-              : intent.keywords
-          };
+          if (answer.reply?.trim()) {
+            text = answer.reply;
+          }
 
         } catch {
-          // Keep catalogue search available when
-          // the AI service or quota is unavailable.
+          // The local assistant remains available.
         }
       }
 
-      const excluded = more
-        ? seen.current
-        : intent.intent === 'random'
-          ? previousResults.current.map(m => String(m.id))
-          : [];
-
-      const results = searchMovies(
-        movies,
-        trending,
-        collections,
-        intent,
-        previousResults.current,
-        reference,
-        excluded
-      );
-
-      let text = '';
-      let followups = [];
-
-      if (!results.length) {
-        if (more) {
-          text = 'You’ve reached the end of my matching recommendations. How about exploring another genre or actor?';
-        } else if (intent.actor) {
-          text = `I couldn't find a confirmed match for ${intent.actor} in that selection yet. Would you like to broaden the search or discover something similar?`;
-        } else if (intent.intent === 'trending') {
-          text = 'There is not enough recent viewing activity to rank trending movies yet. How about some recently added films instead?';
-        } else {
-          text = `I haven't found an exact match for "${question}" in our catalogue yet. Tell me a little more about the movie, such as an actor, title or genre.`;
-        }
-
-        followups = [
-          'Latest movies',
-          'Romantic movies',
-          'Surprise me'
-        ];
-
-        if (intent.actor) {
-          followups.unshift(
-            `Show me ${intent.actor} movies`
-          );
-        }
-
-      } else if (intent.actor) {
-        text = intent.source === 'channel'
-          ? `Great choice! 🎬 Here are ${results.length} movies from channels matching ${intent.actor}.`
-          : intent.source === 'cast'
-            ? `Here are ${results.length} films with ${intent.actor} listed in the cast. Enjoy!`
-            : `Excellent choice! ✨ I found ${results.length} movies connected to ${intent.actor} through our cast, collections, titles or channel information.`;
-
-        followups = [
-          'Show me more',
-          'Her or his official channel',
-          `Movies starring ${intent.actor}`,
-          'Surprise me'
-        ];
-
-      } else if (intent.intent === 'trending') {
-        text = '🔥 Looking for something popular? These movies are trending among our viewers.';
-
-        followups = [
-          'Show me more',
-          'Latest movies',
-          'Something funny'
-        ];
-
-      } else if (intent.intent === 'latest') {
-        text = '🎬 Here are some of the most recently added movies on NollyMovies.';
-
-        followups = ['Show me more', 'Surprise me'];
-
-      } else if (intent.intent === 'similar') {
-        text = 'Loved that movie? I found some other films with similar genres, channels or collections.';
-
-        followups = [
-          'Show me more',
-          'Something different'
-        ];
-
-      } else if (intent.intent === 'random') {
-        text = '🍿 Time for a little surprise! Here are some movies you might not have discovered yet.';
-
-        followups = [
-          'Surprise me again',
-          'Something romantic',
-          'Something funny'
-        ];
-
-      } else if (intent.genres.length) {
-        text = `Sounds like you're in the mood for ${intent.genres.join(' or ').toLowerCase()}! I've picked these movies to match.`;
-
-        followups = [
-          'Show me more',
-          'What about comedy?',
-          'Something different'
-        ];
-
-      } else {
-        text = `I've found ${results.length} movies for you! Take a look and tell me which one catches your interest. 🎬`;
-
-        followups = [
-          'Show me more',
-          'Compare movies',
-          'Surprise me'
-        ];
-      }
-
-      reply(text, results, followups);
-
-      lastIntent.current = intent;
-
-      previousResults.current = results;
-
-      seen.current = more
+      const followups = items.length
         ? [
-            ...seen.current,
-            ...results.map(m => String(m.id))
+            'What is your top 1 and why?',
+            'Who stars in it?',
+            'How popular is it?',
+            'Show me more',
+            'Surprise me'
           ]
-        : results.map(m => String(m.id));
+        : [
+            'Latest movies',
+            'Chidi Dike movies',
+            'Surprise me'
+          ];
 
-      context.current = question;
+      reply(text,items,list(stats),followups);
+
+      if (items.length) {
+        previous.current = items;
+
+        seen.current = [...new Set([
+          ...seen.current,
+          ...items.map(m => String(m.id))
+        ])];
+      }
+
+      preference.current = {
+        actor:result.actor || '',
+        genre:result.genre || ''
+      };
+
+      history.current = [
+        ...history.current,question
+      ].slice(-5);
 
     } catch {
-      reply(
-        'Something interrupted my search. Please try asking me again.'
-      );
+      reply('Something interrupted my search. Try asking me again.');
 
     } finally {
       busy.current = false;
@@ -807,35 +741,20 @@ export default function MovieAssistant() {
     }
   }
 
-  async function compare(event) {
-    event.preventDefault();
+  async function compare(e) {
+    e.preventDefault();
 
-    if (busy.current) return;
+    const a = movies.find(m => String(m.id) === first);
+    const b = movies.find(m => String(m.id) === second);
 
-    const a = movies.find(m =>
-      String(m.id) === first
-    );
-
-    const b = movies.find(m =>
-      String(m.id) === second
-    );
-
-    if (!a || !b || a.id === b.id) {
-      setError('Please select two different movies.');
+    if (!a || !b || a.id === b.id || busy.current) {
+      setError('Select two different movies.');
       return;
     }
 
     busy.current = true;
     setThinking(true);
     setError('');
-
-    setMessages(old => [
-      ...old,
-      {
-        type: 'user',
-        text: `Compare ${title(a)} and ${title(b)}`
-      }
-    ]);
 
     try {
       const stats = await call(
@@ -845,47 +764,18 @@ export default function MovieAssistant() {
       setMessages(old => [
         ...old,
         {
-          type: 'assistant',
-          text: 'Great picks! Here is how these two movies compare.',
-          comparison: [a, b],
-          stats: array(stats)
+          type:'assistant',
+          text:'Here is a side-by-side comparison using the available catalogue and viewing information.',
+          comparison:[a,b],
+          stats:list(stats)
         }
       ]);
+
+      setCompareMode(false);
 
     } finally {
       busy.current = false;
       setThinking(false);
-    }
-  }
-
-  function voice() {
-    const Speech =
-      window.SpeechRecognition ||
-      window.webkitSpeechRecognition;
-
-    if (!Speech) {
-      setError(
-        'Voice search is unavailable in this browser.'
-      );
-      return;
-    }
-
-    const recognition = new Speech();
-
-    recognition.lang = 'en-GB';
-
-    recognition.onresult = event => {
-      setQuery(event.results[0][0].transcript);
-    };
-
-    recognition.onerror = () => {
-      setError('Unable to access your microphone.');
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      setError('Unable to start voice search.');
     }
   }
 
@@ -895,40 +785,40 @@ export default function MovieAssistant() {
     setMessages([]);
     setQuery('');
     setError('');
-    setFirst('');
-    setSecond('');
-    setMode('search');
+    setCompareMode(false);
 
-    lastIntent.current = null;
-    previousResults.current = [];
-    context.current = '';
+    previous.current = [];
     seen.current = [];
+    history.current = [];
+    preference.current = {actor:'',genre:''};
   }
 
-  const lastIndex = messages.reduce(
-    (index, message, i) =>
-      message.type === 'user' ? i : index,
-    -1
-  );
+  function voice() {
+    const Speech =
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
 
-  const sorted = [...movies].sort((a, b) =>
-    title(a).localeCompare(title(b))
-  );
+    if (!Speech) {
+      setError('Voice search is unavailable in this browser.');
+      return;
+    }
 
-  const modes = [
-    ['search', '🧠', 'Smart search'],
-    ['mood', '🎨', 'Mood match'],
-    ['compare', '📊', 'Compare movies']
-  ];
+    const recognition = new Speech();
 
-  const moodSuggestions = [
-    '💕 Something romantic',
-    '😂 Something funny',
-    '🥺 Something emotional',
-    '😱 Something suspenseful',
-    '👪 Family movies',
-    '🔥 Action movies'
-  ];
+    recognition.lang = 'en-GB';
+
+    recognition.onresult = e =>
+      setQuery(e.results[0][0].transcript);
+
+    recognition.onerror = () =>
+      setError('Microphone access unavailable.');
+
+    try {
+      recognition.start();
+    } catch {
+      setError('Unable to start voice search.');
+    }
+  }
 
   return (
     <div className="nolly-assistant">
@@ -938,40 +828,26 @@ export default function MovieAssistant() {
 
           <header className="nolly-chat-header">
 
-            <strong>
-              Chat with <span>Nolly AI</span>
-            </strong>
+            <strong>Chat with <span>Nolly AI</span></strong>
 
             <i className="nolly-online"/>
 
-            <div className="nolly-modes">
-              {modes.map(([id, icon, label]) => (
-                <button
-                  key={id}
-                  title={label}
-                  aria-label={label}
-                  className={mode === id ? 'active' : ''}
-                  disabled={thinking}
-                  onClick={() => setMode(id)}
-                >
-                  {icon}
-                </button>
-              ))}
-            </div>
+            <button
+              title="Compare movies"
+              onClick={() => setCompareMode(!compareMode)}
+            >
+              📊
+            </button>
 
             <button
               title="Chat settings"
-              aria-label="Chat settings"
-              onClick={() =>
-                setSettingsOpen(!settingsOpen)
-              }
+              onClick={() => setSettings(!settings)}
             >
               ⚙
             </button>
 
             <button
               title="New conversation"
-              aria-label="New conversation"
               onClick={reset}
             >
               ↻
@@ -986,122 +862,91 @@ export default function MovieAssistant() {
 
           </header>
 
-          {settingsOpen && (
-            <div
-              className="nolly-result"
-              style={{margin: 12}}
-            >
-              <strong>Chat preferences</strong>
+          {settings && (
+            <div className="nolly-result" style={{margin:10}}>
 
-              <label style={{
-                display: 'flex',
-                gap: 10,
-                alignItems: 'center'
-              }}>
-                <input
-                  type="checkbox"
-                  checked={smart}
-                  onChange={e =>
-                    changeSmart(e.target.checked)
-                  }
-                />
+              <strong>Enhanced conversation</strong>
 
-                Enhanced smart chat
-              </label>
+              <p>
+                Enable smarter conversations. Your questions
+                and recent chat context may be processed by
+                our AI service. Avoid entering personal information.
+              </p>
 
-              <small>
-                When enabled, signed-in users' questions
-                and recent context may be sent to our
-                external AI service. Please do not enter
-                personal or sensitive information.
-              </small>
-
-              {!signedIn && (
+              {!localStorage.getItem('token') && (
                 <small>
-                  Sign in to use enhanced smart chat.
-                  Standard movie search remains free
-                  and available.
+                  Sign in to use enhanced conversation.
                 </small>
               )}
 
-              <a
-                href="/?page=policy"
-                style={{fontSize: 12}}
-              >
-                Privacy policy
-              </a>
+              <div className="nolly-actions">
 
-              <button
-                className="nolly-primary"
-                onClick={() => setSettingsOpen(false)}
-              >
-                Done
-              </button>
+                <button onClick={() => changeConsent('yes')}>
+                  Enable
+                </button>
+
+                <button onClick={() => changeConsent('no')}>
+                  Standard chat
+                </button>
+
+              </div>
+
+              <a href="/?page=policy">Privacy information</a>
+
             </div>
           )}
 
-          <div
-            className="nolly-chat-content"
-            ref={content}
-          >
+          <div className="nolly-chat-content" ref={scroll}>
 
             {!messages.length && (
-              <div className="nolly-welcome">
+              <>
+                <div className="nolly-welcome">
+                  <h2>What's up!</h2>
 
-                <h2>
-                  {mode === 'mood'
-                    ? 'How are you feeling?'
-                    : mode === 'compare'
-                      ? 'Compare movies'
-                      : "What's up!"}
-                </h2>
+                  <p>
+                    I'm Nolly AI, your personal Nollywood
+                    movie companion. 🎬
+                  </p>
+                </div>
 
-                <p>
-                  I'm Nolly AI, your personal Nollywood
-                  movie companion. 🎬
-                </p>
+                <div className="nolly-suggestions">
+                  {suggestions.map(s => (
+                    <button
+                      key={s}
+                      disabled={loading || thinking}
+                      onClick={() => ask(s)}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
 
-                <p style={{
-                  marginTop: 14,
-                  fontSize: 12
-                }}>
-                  Smart search · Mood match · Recommendations
-                </p>
-
-              </div>
+                {config.enabled &&
+                  !consent &&
+                  !!localStorage.getItem('token') && (
+                  <div className="nolly-result">
+                    <strong>Want a smarter conversation?</strong>
+                    <button
+                      className="nolly-primary"
+                      onClick={() => setSettings(true)}
+                    >
+                      Enable enhanced chat
+                    </button>
+                  </div>
+                )}
+              </>
             )}
 
-            {!messages.length &&
-              mode !== 'compare' && (
-              <div className="nolly-suggestions">
-
-                {(mode === 'mood'
-                  ? moodSuggestions
-                  : suggestions
-                ).map(text => (
-                  <button
-                    key={text}
-                    disabled={loading || thinking}
-                    onClick={() => ask(text)}
-                  >
-                    {text}
-                  </button>
-                ))}
-
-              </div>
-            )}
-
-            {mode === 'compare' && (
+            {compareMode && (
               <form
                 className="nolly-compare-form"
                 onSubmit={compare}
               >
                 {[
-                  ['First movie', first, setFirst],
-                  ['Second movie', second, setSecond]
-                ].map(([label, value, set]) => (
+                  ['First movie',first,setFirst],
+                  ['Second movie',second,setSecond]
+                ].map(([label,value,set]) => (
                   <label key={label}>
-
                     {label}
 
                     <select
@@ -1109,158 +954,88 @@ export default function MovieAssistant() {
                       value={value}
                       onChange={e => set(e.target.value)}
                     >
-                      <option value="">
-                        Choose a movie
-                      </option>
+                      <option value="">Select movie</option>
 
-                      {sorted.map(movie => (
-                        <option
-                          key={movie.id}
-                          value={movie.id}
-                        >
-                          {title(movie)}
+                      {movies.map(m => (
+                        <option key={m.id} value={m.id}>
+                          {title(m)}
                         </option>
                       ))}
 
                     </select>
-
                   </label>
                 ))}
 
                 <button
                   className="nolly-primary"
-                  disabled={thinking || loading}
+                  disabled={thinking}
                 >
-                  Compare movies
+                  Compare
                 </button>
-
               </form>
             )}
 
-            {loading && (
-              <p>Getting your movie collection ready…</p>
-            )}
+            {loading && <p>Getting your movies ready…</p>}
 
-            {messages.map((message, index) => (
+            {messages.map((m,i) => (
               <div
-                key={index}
-                ref={
-                  index === lastIndex
-                    ? lastQuestion
-                    : null
-                }
-                className={
-                  'nolly-message ' + message.type
-                }
+                key={i}
+                className={'nolly-message '+m.type}
               >
 
-                <div className="nolly-bubble">
-
-                  {message.type === 'assistant' && (
+                <div
+                  className="nolly-bubble"
+                  style={{whiteSpace:'pre-wrap'}}
+                >
+                  {m.type === 'assistant' && (
                     <span className="nolly-star">✦ </span>
                   )}
 
-                  {message.text}
-
+                  {m.text}
                 </div>
 
-                {array(message.results).map(movie => (
-                  <article
-                    className="nolly-result"
+                {list(m.items).map(movie => (
+                  <MovieResult
                     key={movie.id}
-                  >
-
-                    <a href={`/?browse&movie=${movie.id}`}>
-                      {title(movie)}
-                      {movie.year
-                        ? ` (${movie.year})`
-                        : ''}
-                    </a>
-
-                    {(movie.backdrop || movie.poster) && (
-                      <img
-                        src={movie.backdrop || movie.poster}
-                        alt={title(movie)}
-                        loading="lazy"
-                      />
-                    )}
-
-                    <small className="nolly-genre">
-                      Movie · {movie.genre || 'Nollywood'}
-                    </small>
-
-                    {movie.youtube_views != null && (
-                      <small style={{color: '#ffbb32'}}>
-                        ▶ {compact(movie.youtube_views)}
-                        {' '}YouTube views
-                      </small>
-                    )}
-
-                    {movie.channel_name && (
-                      <small>
-                        {movie.channel_name}
-                      </small>
-                    )}
-
-                    <p>{synopsis(movie)}</p>
-
-                    <div className="nolly-actions">
-
-                      <a href={`/?browse&movie=${movie.id}`}>
-                        ▶ Watch movie
-                      </a>
-
-                      <button
-                        disabled={thinking}
-                        onClick={() => ask(
-                          `More like ${title(movie)}`,
-                          movie
-                        )}
-                      >
-                        More like this
-                      </button>
-
-                    </div>
-
-                  </article>
+                    movie={movie}
+                    stats={list(m.stats)}
+                    onAsk={ask}
+                    busy={thinking}
+                  />
                 ))}
 
-                {message.comparison && (
+                {m.comparison && (
                   <div className="nolly-result">
 
                     <table className="nolly-table">
-
                       <thead>
                         <tr>
-                          <th>Movie</th>
-
-                          {message.comparison.map(movie => (
+                          <th>Metric</th>
+                          {m.comparison.map(movie => (
                             <th key={movie.id}>
                               {title(movie)}
                             </th>
                           ))}
-
                         </tr>
                       </thead>
 
                       <tbody>
-
                         {[
-                          ['Year', 'year'],
-                          ['Genre', 'genre'],
-                          ['YouTube views', 'youtube_views'],
-                          ['Playback starts', 'starts'],
-                          ['30-sec watches', 'watches']
-                        ].map(([label, key]) => (
+                          ['Year','year'],
+                          ['Genre','genre'],
+                          ['YouTube views','youtube_views'],
+                          ['Site starts (7d)','starts'],
+                          ['Site watches (7d)','watches']
+                        ].map(([label,key]) => (
                           <tr key={key}>
                             <td>{label}</td>
 
-                            {message.comparison.map(movie => {
-                              const stats = array(
-                                message.stats
-                              ).find(s =>
-                                Number(s.id) === Number(movie.id)
-                              );
+                            {m.comparison.map(movie => {
+
+                              const stats = list(m.stats)
+                                .find(s =>
+                                  Number(s.id) === Number(movie.id)
+                                );
 
                               const value =
                                 movie[key] ?? stats?.[key];
@@ -1269,46 +1044,27 @@ export default function MovieAssistant() {
                                 <td key={movie.id}>
                                   {value == null
                                     ? 'Unavailable'
-                                    : key === 'youtube_views'
-                                      ? compact(value)
-                                      : value}
+                                    : value}
                                 </td>
                               );
                             })}
-
                           </tr>
                         ))}
-
                       </tbody>
-
                     </table>
-
-                    <small>
-                      Website viewing statistics cover
-                      the last seven days.
-                    </small>
-
-                    <div className="nolly-actions">
-                      {message.comparison.map(movie => (
-                        <a
-                          key={movie.id}
-                          href={`/?browse&movie=${movie.id}`}
-                        >
-                          Watch {title(movie)}
-                        </a>
-                      ))}
-                    </div>
 
                   </div>
                 )}
 
-                {index === messages.length - 1 &&
+                {i === messages.length-1 &&
                   !thinking &&
-                  !!message.followups?.length && (
-                  <div className="nolly-followups"
-                    style={{marginTop: 12}}>
+                  !!m.followups?.length && (
+                  <div
+                    className="nolly-followups"
+                    style={{marginTop:12}}
+                  >
 
-                    {message.followups.map(text => (
+                    {m.followups.map(text => (
                       <button
                         key={text}
                         onClick={() => ask(text)}
@@ -1325,8 +1081,7 @@ export default function MovieAssistant() {
 
             {thinking && (
               <div className="nolly-thinking">
-                <i/><i/><i/>
-                Finding something special for you…
+                <i/><i/><i/> Thinking of a good movie for you…
               </div>
             )}
 
@@ -1354,19 +1109,14 @@ export default function MovieAssistant() {
             <button
               type="button"
               title="Voice search"
-              aria-label="Voice search"
               onClick={voice}
             >
               🎙
             </button>
 
             <button
-              aria-label="Send message"
-              disabled={
-                !query.trim() ||
-                thinking ||
-                loading
-              }
+              aria-label="Send"
+              disabled={!query.trim() || thinking || loading}
             >
               ➜
             </button>
@@ -1375,11 +1125,9 @@ export default function MovieAssistant() {
 
           <div
             className="nolly-provider"
-            style={{textAlign: 'center'}}
+            style={{textAlign:'center'}}
           >
-            <small>
-              Nolly AI · Your movie companion
-            </small>
+            Nolly AI · Your movie companion
           </div>
 
         </section>
@@ -1387,10 +1135,9 @@ export default function MovieAssistant() {
 
       <button
         className="nolly-chat-launcher"
-        aria-label="Open movie assistant"
+        aria-label="Movie assistant"
         onClick={() => setOpen(!open)}
       >
-
         {open ? '×' : (
           <svg
             width="27"
@@ -1400,19 +1147,12 @@ export default function MovieAssistant() {
             stroke="currentColor"
             strokeWidth="1.6"
           >
-            <rect
-              x="4" y="6"
-              width="16" height="13"
-              rx="4"
-            />
-
+            <rect x="4" y="6" width="16" height="13" rx="4"/>
             <path d="M12 3v3M1 11v4m22-4v4M8 15h8M8 19l-2 3 6-3"/>
-
             <circle cx="9" cy="11" r="1"/>
             <circle cx="15" cy="11" r="1"/>
           </svg>
         )}
-
       </button>
 
     </div>

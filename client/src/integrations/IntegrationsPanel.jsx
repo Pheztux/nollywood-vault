@@ -1,4 +1,4 @@
-
+import CampaignSchedule from './CampaignSchedule.jsx';
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
 import './integrations.css';
@@ -533,23 +533,18 @@ function AdsPanel() {
             />
           </label>
 
-          <label>
-            Start date (optional)
-
-            <input
-              type="datetime-local"
-              {...field('starts_at')}
-            />
-          </label>
-
-          <label>
-            Expiry date (optional)
-
-            <input
-              type="datetime-local"
-              {...field('ends_at')}
-            />
-          </label>
+         <CampaignSchedule
+  start={edit.starts_at}
+  end={edit.ends_at}
+  onStart={value => setEdit(old => ({
+    ...old,
+    starts_at: value
+  }))}
+  onEnd={value => setEdit(old => ({
+    ...old,
+    ends_at: value
+  }))}
+/>
 
           {edit.image_url.startsWith('https://') && (
             <div className="nm-ad-preview">

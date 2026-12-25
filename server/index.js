@@ -156,7 +156,7 @@ app.post('/api/auth/google', wrap(async (req, res) => {
   if (
     !response.ok ||
     !captcha.success ||
-    captcha.hostname !== HOST ||
+   !ALLOWED_HOSTS.includes(captcha.hostname) ||
     captcha.action !== 'google_login'
   ) {
     return res.status(403).json({

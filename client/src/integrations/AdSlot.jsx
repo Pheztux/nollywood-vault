@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from 'react';
 import { API } from '../api.js';
 import './integrations.css';
@@ -26,7 +27,6 @@ async function loadAds() {
       .then(data => {
         cached = Array.isArray(data) ? data : [];
         expires = Date.now() + 30000;
-
         return cached;
       })
       .catch(() => [])
@@ -62,12 +62,19 @@ function NetworkBanner({ ad }) {
   const key = String(ad.ad_key || '');
   const host = String(ad.ad_host || '');
 
+  const path = ad.ad_path ||
+    `/${key}/invoke.js`;
+
   const width = Number(ad.width);
   const height = Number(ad.height);
 
   if (
     !/^[a-zA-Z0-9_-]{16,128}$/.test(key) ||
     !/^[a-z0-9.-]+$/.test(host) ||
+    ![
+      `/${key}/invoke.js`,
+      `/22/${key}`
+    ].includes(path) ||
     !Number.isInteger(width) ||
     !Number.isInteger(height) ||
     width < 1 ||
@@ -103,7 +110,8 @@ html,body{
 <script>
 var atOptions = ${JSON.stringify(options)};
 </script>
-<script src="https://${host}/${key}/invoke.js"></script>
+<script data-cfasync="false"
+src="https://${host}${path}"></script>
 </body>
 </html>`;
 
@@ -160,11 +168,11 @@ export default function AdSlot({ placement }) {
   }, []);
 
   useEffect(() => {
-    const update = e => {
+    const update = e =>
       setConsent(e.detail || getConsent());
-    };
 
-    const storage = () => setConsent(getConsent());
+    const storage = () =>
+      setConsent(getConsent());
 
     window.addEventListener(CONSENT_EVENT, update);
     window.addEventListener('storage', storage);
@@ -203,7 +211,7 @@ export default function AdSlot({ placement }) {
       a.provider !== 'adsterra' ||
       (
         consent === 'yes' &&
-        Number(a.width) <= availableWidth
+        Number(a.width) <= availableWidth - 28
       )
     );
 
@@ -216,7 +224,9 @@ export default function AdSlot({ placement }) {
       if (existing) return old;
 
       return eligible.length
-        ? eligible[Math.floor(Math.random() * eligible.length)]
+        ? eligible[Math.floor(
+            Math.random() * eligible.length
+          )]
         : null;
     });
 
@@ -228,24 +238,23 @@ export default function AdSlot({ placement }) {
 
   const networkAvailable = ads.some(a =>
     a.provider === 'adsterra' &&
-    Number(a.width) <= availableWidth
+    Number(a.width) <= availableWidth - 28
   );
 
   return (
     <div ref={container} style={{ width: '100%' }}>
 
-      {ad && !failed && (
+      {ad && !failed &&
+        (ad.provider !== 'adsterra' || consent === 'yes') && (
         <aside className="nm-ad-slot">
 
           <small>Advertisement</small>
 
           {ad.provider === 'adsterra' ? (
-            consent === 'yes' && (
-              <NetworkBanner
-                key={`${ad.id}-${ad.ad_key}`}
-                ad={ad}
-              />
-            )
+            <NetworkBanner
+              key={`${ad.id}-${ad.ad_key}-${ad.ad_path}`}
+              ad={ad}
+            />
           ) : (
             <a
               href={ad.destination_url}
@@ -286,6 +295,7 @@ export default function AdSlot({ placement }) {
               <div style={{
                 display: 'flex',
                 justifyContent: 'center',
+                flexWrap: 'wrap',
                 gap: 15,
                 marginTop: 8
               }}>

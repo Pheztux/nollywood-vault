@@ -1,0 +1,247 @@
+/* NOLLYMOVIES - CINEMATIC LAYOUT */
+
+.nm {
+  --gutter: clamp(20px, 2.5vw, 48px);
+}
+
+/* FULL WIDTH MAIN BANNER */
+
+.nm-hero {
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
+}
+
+.nm-hero .nm-text {
+  max-width: min(730px, 55vw);
+}
+
+.nm-hero .nm-text h1 {
+  font-size: clamp(25px, 2.6vw, 40px);
+  text-transform: none;
+}
+
+/* INSET CONTENT */
+
+.nm-section,
+.nm-block,
+.nm-featured {
+  width: auto;
+  margin-left: var(--gutter);
+  margin-right: var(--gutter);
+}
+
+.nm-section .nm-track,
+.nm-featured .nm-track,
+.nm-channel-track {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.nm-section > h2,
+.nm-row-heading {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.nm-block {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.nm-section .nm-grid {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.nm-section {
+  padding-top: 26px;
+}
+
+.nm-row-heading {
+  margin-bottom: 12px;
+}
+
+/* NINE MOVIES ACROSS DESKTOP */
+
+@media (min-width: 1100px) {
+  .nm-track .nm-card:not(.nm-wide):not(.nm-ranked) {
+    flex: 0 0 calc((100% - 80px) / 9);
+  }
+
+  .nm-grid {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
+  .nm-channel {
+    flex: 0 0 calc((100% - 126px) / 10);
+  }
+}
+
+/* FEATURED LANDSCAPE THUMBNAILS */
+
+.nm-featured .nm-track .nm-wide {
+  flex: 0 0 calc((100% - 36px) / 4);
+  aspect-ratio: 2.25;
+  border-radius: 11px;
+}
+
+.nm-featured .nm-card-reveal {
+  opacity: 1;
+  background: linear-gradient(
+    transparent 20%, #0009 100%
+  );
+}
+
+.nm-featured .nm-play-circle {
+  opacity: 0;
+}
+
+.nm-featured .nm-card:hover .nm-play-circle {
+  opacity: 1;
+}
+
+.nm-featured .nm-card-label {
+  text-align: left;
+  bottom: 12px;
+  left: 14px;
+  font-size: clamp(13px, 1.3vw, 21px);
+}
+
+.nm-featured .nm-card-label small {
+  font-size: 12px;
+  color: #bbb;
+}
+
+/* MOVIE DETAIL PAGE */
+
+.nm-detail {
+  min-height: 94vh;
+  padding: 120px 4% 25px;
+  gap: clamp(35px, 9vw, 170px);
+  align-items: flex-end;
+}
+
+.nm-detail-poster {
+  flex: 0 0 clamp(200px, 23vw, 390px);
+  border-radius: 14px;
+}
+
+.nm-detail .nm-text {
+  max-width: 1050px;
+  flex: 1;
+  min-width: 0;
+  padding-bottom: clamp(25px, 7vh, 110px);
+}
+
+.nm-detail .nm-text h1 {
+  font-size: clamp(27px, 2.9vw, 45px);
+  font-weight: 750;
+  line-height: 1.17;
+  text-transform: none;
+  display: block;
+  overflow: visible;
+}
+
+.nm-detail .nm-desc {
+  font-size: clamp(15px, 1.3vw, 21px);
+  line-height: 1.65;
+  font-weight: 450;
+  text-transform: none;
+}
+
+.nm-detail .nm-shade {
+  background:
+    linear-gradient(
+      0deg,
+      #000 0%,
+      #0009 25%,
+      #0004 55%,
+      #0002 100%
+    ),
+    linear-gradient(
+      90deg,
+      #0002,
+      #0003
+    );
+}
+
+.nm-detail .nm-btns {
+  gap: 16px;
+}
+
+.nm-detail .nm-btn {
+  padding: 13px 28px;
+}
+
+/* TOP 10 CARDS */
+
+.nm-top-ten .nm-track .nm-ranked {
+  flex-basis: clamp(175px, 17vw, 280px);
+}
+
+/* TABLET */
+
+@media (min-width: 701px) and (max-width: 1099px) {
+  .nm-featured .nm-track .nm-wide {
+    flex-basis: calc((100% - 24px) / 3);
+  }
+
+  .nm-detail {
+    gap: 35px;
+    padding: 110px var(--gutter) 30px;
+  }
+
+  .nm-detail-poster {
+    flex-basis: 28%;
+  }
+}
+
+/* MOBILE */
+
+@media (max-width: 700px) {
+  .nm {
+    --gutter: 14px;
+  }
+
+  .nm-hero .nm-text {
+    max-width: 100%;
+  }
+
+  .nm-featured .nm-track .nm-wide {
+    flex-basis: 68%;
+  }
+
+  .nm-detail {
+    min-height: auto;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 22px;
+    padding: 105px var(--gutter) 25px;
+  }
+
+  .nm-detail-poster {
+    flex: none;
+    width: 155px;
+  }
+
+  .nm-detail .nm-text {
+    padding-bottom: 0;
+  }
+
+  .nm-detail .nm-text h1 {
+    font-size: 28px;
+  }
+
+  .nm-detail .nm-desc {
+    font-size: 15px;
+  }
+
+  .nm-detail .nm-btn {
+    padding: 10px 16px;
+  }
+
+  .nm-top-ten .nm-track .nm-ranked {
+    flex-basis: 155px;
+  }
+}

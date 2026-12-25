@@ -432,6 +432,7 @@ ReactDOM.createRoot(
 }
 
         <PrivacyControls/>
+        <AudienceTracker/>
 
         <AccountNotifications/>
 

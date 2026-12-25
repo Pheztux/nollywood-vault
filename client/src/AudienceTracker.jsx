@@ -180,10 +180,11 @@ export default function AudienceTracker() {
       const now = Date.now();
 
       if (!tracking || !session) {
-        start();
-        transmit();
-        return;
-      }
+  if (document.hidden) return;
+  start();
+  transmit();
+  return;
+}
 
       const current = performance.now();
 

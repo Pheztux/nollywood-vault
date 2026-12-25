@@ -1,4 +1,4 @@
-
+import IntegrationsPanel from './integrations/IntegrationsPanel.jsx';
 import { useEffect, useState } from 'react';
 import { call } from './api.js';
 import { UsersPanel, RequestsPanel } from './AdminAccounts.jsx';

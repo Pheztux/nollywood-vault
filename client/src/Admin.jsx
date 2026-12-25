@@ -1,3 +1,4 @@
+import AudiencePanel from './integrations/AudiencePanel.jsx';
 import VisitorsPanel from './integrations/VisitorsPanel.jsx';
 import IntegrationsPanel from './integrations/IntegrationsPanel.jsx';
 import { useEffect, useState } from 'react';

@@ -52,34 +52,29 @@ const safeImage = value => {
   }
 };
 
-const isAdmin = u =>
-  !!u?.google_sub &&
-  u.google_email_authoritative === true &&
-  !!process.env.ADMIN_EMAIL &&
-  u.email.toLowerCase() ===
-    process.env.ADMIN_EMAIL.trim().toLowerCase();
+const accounts = require('./accounts');
 
-const publicUser = u => ({
-  name: u.name,
-  email: u.email,
-  admin: isAdmin(u)
+const {
+  isAdmin,
+  publicUser,
+  session,
+  getUser,
+  admin
+} = accounts;
+
+const auth = wrap(async (req, res, next) => {
+  req.user = await getUser(req);
+
+  if (!req.user) {
+    return res.status(401).json({
+      error: 'Your session has expired or your account requires attention. Please sign in with Google.'
+    });
+  }
+
+  next();
 });
 
-const session = u => ({
-  token: jwt.sign(
-    {
-      id: u.id,
-      googleSub: u.google_sub,
-      provider: 'google'
-    },
-    process.env.JWT_SECRET,
-    {
-      algorithm: 'HS256',
-      expiresIn: '30d'
-    }
-  ),
-  user: publicUser(u)
-});
+accounts.install(app, auth);
 
 async function getUser(req) {
   let p;

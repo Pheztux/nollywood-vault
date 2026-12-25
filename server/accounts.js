@@ -5,7 +5,7 @@ const bcrypt = require('bcryptjs');
 const { randomBytes, createHash } = require('crypto');
 
 const ORIGIN =
-  'https://nollywood-vault-client.vercel.app';
+  'https://nollymovies.com.ng';
 
 const ROLES = [
   'member', 'vip', 'moderator', 'editor', 'admin'

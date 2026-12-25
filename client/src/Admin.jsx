@@ -99,8 +99,16 @@ function Table({ columns, rows }) {
   );
 }
 
-export default function Admin() {
-  const [tab, setTab] = useState('Overview');
+export default function Admin({ user }) {
+  const role = user?.role || 'member';
+
+  const [tab, setTab] = useState(
+    role === 'moderator'
+      ? 'Requests'
+      : role === 'editor'
+        ? 'Movies'
+        : 'Overview'
+  );
   const [movies, setMovies] = useState([]);
   const [collections, setCollections] = useState([]);
   const [analytics, setAnalytics] = useState(null);

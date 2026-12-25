@@ -1,0 +1,90 @@
+.nm-admin-exports {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 12;
+  color: #edf0f6;
+}
+
+.nm-admin-exports > button {
+  background: #ffac21;
+  color: #111;
+  font-weight: 700;
+  border-radius: 9px;
+  padding: 12px 20px;
+  box-shadow: 0 6px 25px #0006;
+}
+
+.nm-export-panel {
+  position: absolute;
+  bottom: 58px;
+  right: 0;
+  width: min(350px,calc(100vw - 44px));
+  max-height: 75vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  background: #151a23;
+  border: 1px solid #343c4b;
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 15px 45px #0008;
+}
+
+.nm-export-panel h2 {
+  font-size: 21px;
+  margin-bottom: 6px;
+}
+
+.nm-export-panel label {
+  font-size: 12px;
+  color: #b6becc;
+}
+
+.nm-export-panel select {
+  background: #0c1017;
+  border: 1px solid #343c4b;
+  color: #eee;
+  padding: 9px;
+  border-radius: 7px;
+}
+
+.nm-export-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 8px;
+  padding: 12px;
+  background: #222936;
+  border: 1px solid #343c4b;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.nm-export-option span {
+  color: #ffb733;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.nm-export-option:hover {
+  border-color: #ffb733;
+}
+
+.nm-export-option:disabled {
+  opacity: .5;
+}
+
+.nm-export-panel small,
+.nm-export-panel p {
+  color: #aab4c4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+body:has(.overlay) .nm-admin-exports {
+  visibility: hidden;
+}

@@ -106,7 +106,7 @@ export default function Admin({user}) {
   const editor = role === 'editor';
   const moderator = role === 'moderator';
 
-  const tabs = moderator
+ const tabs = moderator
   ? ['Requests']
   : editor
     ? ['Movies','Import Movies','Collections','SEO']
@@ -126,6 +126,14 @@ export default function Admin({user}) {
             : [])
         ]
       : [];
+
+const [tab,setTab] = useState(
+  moderator
+    ? 'Requests'
+    : editor
+      ? 'Movies'
+      : 'Overview'
+);
 
   const [movies,setMovies] = useState([]);
   const [collections,setCollections] = useState([]);

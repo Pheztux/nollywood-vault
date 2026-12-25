@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
 import CampaignSchedule from './CampaignSchedule.jsx';
@@ -54,7 +55,10 @@ function restoreCode(ad) {
     !ad.ad_host
   ) return '';
 
-  return `<script type="text/javascript">
+  const path = ad.ad_path ||
+    `/${ad.ad_key}/invoke.js`;
+
+  return `<script>
 atOptions = {
   'key': '${ad.ad_key}',
   'format': 'iframe',
@@ -63,9 +67,27 @@ atOptions = {
   'params': {}
 };
 </script>
-<script type="text/javascript"
-src="https://${ad.ad_host}/${ad.ad_key}/invoke.js">
+<script data-cfasync="false"
+src="https://${ad.ad_host}${path}">
 </script>`;
+}
+
+function detectSize(code) {
+  const width = Number(
+    String(code || '').match(
+      /['"]?width['"]?\s*:\s*(\d+)/
+    )?.[1]
+  );
+
+  const height = Number(
+    String(code || '').match(
+      /['"]?height['"]?\s*:\s*(\d+)/
+    )?.[1]
+  );
+
+  return SIZES.includes(`${width}x${height}`)
+    ? `${width} × ${height}`
+    : null;
 }
 
 export default function AdsPanel() {
@@ -76,7 +98,7 @@ export default function AdsPanel() {
 
   async function load() {
     const result = await call('/admin/advertisements');
-    setAds(result);
+    setAds(Array.isArray(result) ? result : []);
   }
 
   useEffect(() => {
@@ -114,7 +136,6 @@ export default function AdsPanel() {
       );
 
       setEdit(null);
-
       await load();
 
       setMessage('Advertisement saved successfully.');
@@ -128,6 +149,8 @@ export default function AdsPanel() {
   }
 
   async function toggle(ad) {
+    if (busy) return;
+
     setBusy(true);
 
     try {
@@ -154,7 +177,7 @@ export default function AdsPanel() {
   }
 
   async function remove(ad) {
-    if (!confirm(`Delete "${ad.name}"?`)) return;
+    if (busy || !confirm(`Delete "${ad.name}"?`)) return;
 
     setBusy(true);
 
@@ -208,26 +231,41 @@ export default function AdsPanel() {
     <section className="nm-integration-panel">
 
       <div className="nm-integration-heading">
+
         <div>
           <h2>Advertisement management</h2>
+
           <p>
             Manage direct sponsorships and
             advertising network campaigns.
           </p>
         </div>
 
-        <button
-          className="btn primary"
-          onClick={() => {
-            setMessage('');
-            setEdit(emptyAd());
-          }}
-        >
-          + Create advertisement
-        </button>
+        <div className="nm-integration-actions">
+          <button
+            className="btn"
+            onClick={() =>
+              load().catch(e => setMessage(e.message))
+            }
+          >
+            Refresh
+          </button>
+
+          <button
+            className="btn primary"
+            onClick={() => {
+              setMessage('');
+              setEdit(emptyAd());
+            }}
+          >
+            + Create advertisement
+          </button>
+        </div>
+
       </div>
 
       <div className="nm-integration-metrics">
+
         <div>
           <small>Total campaigns</small>
           <strong>{ads.length}</strong>
@@ -246,6 +284,7 @@ export default function AdsPanel() {
             {ads.filter(a => a.provider === 'adsterra').length}
           </strong>
         </div>
+
       </div>
 
       {message && (
@@ -257,6 +296,7 @@ export default function AdsPanel() {
           className="nm-integration-card dash-form"
           onSubmit={save}
         >
+
           <h3>
             {edit.id
               ? 'Edit advertisement'
@@ -265,6 +305,7 @@ export default function AdsPanel() {
 
           <label>
             Campaign name
+
             <input required {...field('name')}/>
           </label>
 
@@ -272,6 +313,7 @@ export default function AdsPanel() {
             Advertisement source
 
             <select {...field('provider')}>
+
               <option value="direct">
                 Direct sponsorship — image banner
               </option>
@@ -279,6 +321,7 @@ export default function AdsPanel() {
               <option value="adsterra">
                 Adsterra — advertisement code
               </option>
+
             </select>
           </label>
 
@@ -286,6 +329,7 @@ export default function AdsPanel() {
             Placement
 
             <select {...field('placement')}>
+
               {Object.entries(PLACEMENTS).map(
                 ([key, label]) => (
                   <option key={key} value={key}>
@@ -293,6 +337,7 @@ export default function AdsPanel() {
                   </option>
                 )
               )}
+
             </select>
           </label>
 
@@ -302,15 +347,15 @@ export default function AdsPanel() {
               <h3>Adsterra banner code</h3>
 
               <p>
-                Copy your approved banner code from
-                the Adsterra publisher dashboard.
+                Paste the complete advertisement
+                code provided by Adsterra.
               </p>
 
               <textarea
                 rows={12}
                 required
                 maxLength={20000}
-                placeholder="Paste your complete Adsterra banner script here..."
+                placeholder="Paste your complete banner script here..."
                 {...field('ad_code')}
                 style={{
                   width: '100%',
@@ -325,9 +370,26 @@ export default function AdsPanel() {
                 }}
               />
 
+              {detectSize(edit.ad_code) ? (
+                <span className="nm-connected">
+                  Banner size detected:
+                  {' '}{detectSize(edit.ad_code)}
+                </span>
+              ) : (
+                <small>
+                  Paste an iframe-format banner to
+                  automatically detect its dimensions.
+                </small>
+              )}
+
               <small>
-                Banner size will be read automatically
-                from your advertisement code.
+                Supports legacy invoke.js banners and
+                the new /22/ banner format.
+              </small>
+
+              <small>
+                Social Bar, Smartlink and Popunder
+                are not supported by this banner form.
               </small>
 
               <a
@@ -336,7 +398,7 @@ export default function AdsPanel() {
                 target="_blank"
                 rel="noreferrer"
               >
-                Open Adsterra dashboard ↗
+                Open Adsterra dashboard
               </a>
 
             </div>
@@ -386,6 +448,7 @@ export default function AdsPanel() {
 
               {edit.image_url?.startsWith('https://') && (
                 <div className="nm-ad-preview">
+
                   <small>Banner preview</small>
 
                   <img
@@ -393,6 +456,7 @@ export default function AdsPanel() {
                     alt="Advertisement preview"
                     referrerPolicy="no-referrer"
                   />
+
                 </div>
               )}
             </>
@@ -418,6 +482,7 @@ export default function AdsPanel() {
           </label>
 
           <div className="nm-integration-actions">
+
             <button
               className="btn primary"
               disabled={busy}
@@ -432,9 +497,16 @@ export default function AdsPanel() {
             >
               Cancel
             </button>
+
           </div>
 
         </form>
+      )}
+
+      {!ads.length && (
+        <div className="nm-integration-card">
+          <p>No advertisement campaigns created yet.</p>
+        </div>
       )}
 
       {ads.map(ad => (
@@ -476,6 +548,7 @@ export default function AdsPanel() {
 
           {ad.provider === 'adsterra' ? (
             <div className="nm-ad-preview">
+
               <strong>Adsterra</strong>
 
               <small>
@@ -483,21 +556,32 @@ export default function AdsPanel() {
               </small>
 
               <small>
-                Advertisement code configured
+                Script host: {ad.ad_host}
+              </small>
+
+              <small>
+                Format: {
+                  ad.ad_path?.startsWith('/22/')
+                    ? 'New banner format'
+                    : 'Legacy banner format'
+                }
               </small>
 
               <p>
                 Live network advertisements are not
                 loaded inside the administrator dashboard.
               </p>
+
             </div>
           ) : (
             <div className="nm-ad-preview">
+
               <img
                 src={ad.image_url}
                 alt={ad.name}
                 referrerPolicy="no-referrer"
               />
+
             </div>
           )}
 
@@ -544,12 +628,14 @@ export default function AdsPanel() {
             </button>
 
           </div>
+
         </div>
       ))}
 
       <h2>Advertising networks</h2>
 
       <div className="nm-provider-grid">
+
         {[
           ['Adsterra',
             'https://publishers.adsterra.com/', true],
@@ -563,7 +649,9 @@ export default function AdsPanel() {
           ['Media.net',
             'https://www.media.net/', false]
         ].map(([name, url, supported]) => (
+
           <div className="nm-integration-card" key={name}>
+
             <h3>{name}</h3>
 
             <span className={supported
@@ -580,10 +668,12 @@ export default function AdsPanel() {
               target="_blank"
               rel="noreferrer"
             >
-              Open dashboard ↗
+              Open dashboard
             </a>
+
           </div>
         ))}
+
       </div>
 
     </section>

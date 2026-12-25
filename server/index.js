@@ -77,6 +77,7 @@ const manager = (req, res, next) =>
     : res.status(403).json({ error: 'Administrator only' });
 
 accounts.install(app, auth);
+require('./integrations')(app, auth);
 
 async function transaction(fn) {
   const client = await db.connect();

@@ -91,6 +91,7 @@ const manager = (req, res, next) =>
 
 accounts.install(app, auth);
 require('./integrations')(app, auth);
+require('./integrations/contact')(app);
 
 async function transaction(fn) {
   const client = await db.connect();

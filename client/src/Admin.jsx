@@ -1,43 +1,43 @@
-import {
-  UsersPanel,
-  RequestsPanel
-} from './AdminAccounts.jsx';
+
 import { useEffect, useState } from 'react';
 import { call } from './api.js';
+import { UsersPanel, RequestsPanel } from './AdminAccounts.jsx';
 import './dashboard.css';
 
 const GENRES = [
-  'Action', 'Comedy', 'Drama', 'Romance',
-  'Thriller', 'Fantasy', 'Crime', 'Family',
-  'Adventure', 'Horror'
+  'Action','Comedy','Drama','Romance','Thriller',
+  'Fantasy','Crime','Family','Adventure','Horror'
 ];
 
 const number = n => Number(n || 0).toLocaleString();
 
-const date = v => v
-  ? new Date(v).toLocaleString()
-  : 'Unknown';
-
 function downloadCSV(rows) {
-  if (!rows.length) return;
+  if (!rows.length) {
+    alert('No records available.');
+    return;
+  }
 
   const keys = Object.keys(rows[0]);
 
   const cell = v => {
     let s = String(v ?? '');
 
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    if (/^\s*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) {
+      s = "'" + s;
+    }
 
-    return '"' + s.replace(/"/g, '""') + '"';
+    return '"' + s.replace(/"/g,'""') + '"';
   };
 
   const csv = [
     keys.map(cell).join(','),
     ...rows.map(r => keys.map(k => cell(r[k])).join(','))
-  ].join('\n');
+  ].join('\r\n');
 
   const url = URL.createObjectURL(
-    new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    new Blob(['\uFEFF',csv],{
+      type:'text/csv;charset=utf-8'
+    })
   );
 
   const a = document.createElement('a');
@@ -45,10 +45,10 @@ function downloadCSV(rows) {
   a.download = 'nollymovies-analytics.csv';
   a.click();
 
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 
-function CollectionPicker({ collections, value, onChange }) {
+function CollectionPicker({collections,value,onChange}) {
   return (
     <div className="dash-collection-picker">
       {collections.map(c => (
@@ -59,7 +59,7 @@ function CollectionPicker({ collections, value, onChange }) {
             onChange={() => onChange(
               value.includes(c.id)
                 ? value.filter(id => id !== c.id)
-                : [...value, c.id]
+                : [...value,c.id]
             )}
           />
           {c.name}
@@ -69,7 +69,7 @@ function CollectionPicker({ collections, value, onChange }) {
   );
 }
 
-function Table({ columns, rows }) {
+function Table({columns,rows}) {
   return (
     <div className="dash-table-wrap">
       <table className="dash-table">
@@ -82,9 +82,9 @@ function Table({ columns, rows }) {
         </thead>
 
         <tbody>
-          {rows.map((r, i) => (
+          {rows.map((r,i) => (
             <tr key={r.id || i}>
-              {columns.map(([label, render]) => (
+              {columns.map(([label,render]) => (
                 <td key={label}>{render(r)}</td>
               ))}
             </tr>
@@ -99,78 +99,78 @@ function Table({ columns, rows }) {
   );
 }
 
-export default function Admin({ user }) {
+export default function Admin({user}) {
   const role = user?.role || 'member';
 
-  const [tab, setTab] = useState(
-    role === 'moderator'
-      ? 'Requests'
-      : role === 'editor'
-        ? 'Movies'
-        : 'Overview'
+  const manager = ['admin','superadmin'].includes(role);
+  const editor = role === 'editor';
+  const moderator = role === 'moderator';
+
+  const tabs = moderator
+    ? ['Requests']
+    : editor
+      ? ['Movies','Import Movies','Collections','SEO']
+      : manager
+        ? [
+            'Overview','Movies','Import Movies',
+            'Collections','Analytics','Users','Requests','SEO'
+          ]
+        : [];
+
+  const [tab,setTab] = useState(
+    moderator ? 'Requests' : editor ? 'Movies' : 'Overview'
   );
-  const [movies, setMovies] = useState([]);
-  const [collections, setCollections] = useState([]);
-  const [analytics, setAnalytics] = useState(null);
-  const [users, setUsers] = useState([]);
-  const [requests, setRequests] = useState([]);
-  const [settings, setSettings] = useState({});
-  const [days, setDays] = useState(30);
-  const [msg, setMsg] = useState('');
 
-  const [q, setQ] = useState('Chidi Dike full movie');
-  const [found, setFound] = useState([]);
-  const [next, setNext] = useState('');
-  const [picks, setPicks] = useState([]);
-  const [genre, setGenre] = useState('Drama');
-  const [assign, setAssign] = useState([]);
+  const [movies,setMovies] = useState([]);
+  const [collections,setCollections] = useState([]);
+  const [analytics,setAnalytics] = useState(null);
+  const [settings,setSettings] = useState({});
+  const [days,setDays] = useState(30);
+  const [msg,setMsg] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [panelVersion,setPanelVersion] = useState(0);
 
-  const [source, setSource] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('');
-  const [channelQuery, setChannelQuery] = useState('');
-  const [channelOptions, setChannelOptions] = useState([]);
+  const [q,setQ] = useState('Chidi Dike full movie');
+  const [found,setFound] = useState([]);
+  const [next,setNext] = useState('');
+  const [picks,setPicks] = useState([]);
+  const [genre,setGenre] = useState('Drama');
+  const [assign,setAssign] = useState([]);
+  const [source,setSource] = useState('');
+  const [sourceFilter,setSourceFilter] = useState('');
+  const [channelQuery,setChannelQuery] = useState('');
+  const [channelOptions,setChannelOptions] = useState([]);
 
-  const [filter, setFilter] = useState('');
-  const [movieCollection, setMovieCollection] = useState('');
-  const [selected, setSelected] = useState([]);
-  const [bulkCollections, setBulkCollections] = useState([]);
-  const [edit, setEdit] = useState(null);
-  const [newCollection, setNewCollection] = useState('');
-  const [editCollection, setEditCollection] = useState(null);
+  const [filter,setFilter] = useState('');
+  const [movieCollection,setMovieCollection] = useState('');
+  const [selected,setSelected] = useState([]);
+  const [bulkCollections,setBulkCollections] = useState([]);
+  const [edit,setEdit] = useState(null);
+  const [newCollection,setNewCollection] = useState('');
+  const [editCollection,setEditCollection] = useState(null);
 
-  const load = async () => {
-    const [m, c] = await Promise.all([
+  async function load() {
+    if (!manager && !editor) return;
+
+    const [m,c] = await Promise.all([
       call('/movies'),
       call('/admin/collections')
     ]);
 
     setMovies(m);
     setCollections(c);
-  };
+  }
 
   const loadAnalytics = () =>
-    call(`/admin/analytics?days=${days}`)
-      .then(setAnalytics);
+    call(`/admin/analytics?days=${days}`).then(setAnalytics);
 
   useEffect(() => {
     load().catch(e => setMsg(e.message));
-  }, []);
+  },[role]);
 
   useEffect(() => {
-    if (tab === 'Overview' || tab === 'Analytics') {
+    if (manager && ['Overview','Analytics'].includes(tab)) {
       loadAnalytics().catch(e => setMsg(e.message));
-    }
-
-    if (tab === 'Users') {
-      call('/admin/users')
-        .then(setUsers)
-        .catch(e => setMsg(e.message));
-    }
-
-    if (tab === 'Requests') {
-      call('/admin/requests')
-        .then(setRequests)
-        .catch(e => setMsg(e.message));
     }
 
     if (tab === 'SEO') {
@@ -178,37 +178,56 @@ export default function Admin({ user }) {
         .then(setSettings)
         .catch(e => setMsg(e.message));
     }
-  }, [tab, days]);
+  },[tab,days,role]);
 
   const run = fn => async e => {
     e?.preventDefault();
+
+    if (busy) return;
+
+    setBusy(true);
     setMsg('Working…');
 
     try {
       setMsg((await fn(e)) || 'Done');
     } catch (err) {
       setMsg(err.message);
+    } finally {
+      setBusy(false);
     }
   };
 
-  const search = (page = '', channel = source) =>
+  const refresh = run(async () => {
+    await load();
+
+    if (manager && ['Overview','Analytics'].includes(tab)) {
+      await loadAnalytics();
+    }
+
+    if (tab === 'SEO') {
+      setSettings(await call('/settings'));
+    }
+
+    if (['Users','Requests'].includes(tab)) {
+      setPanelVersion(v => v+1);
+    }
+
+    return 'Refreshed';
+  });
+
+  const search = (page='',channel=source) =>
     run(async () => {
       const params = new URLSearchParams({
-        q,
-        page,
-        channelId: channel
+        q,page,channelId:channel
       });
 
-      const data = await call(
-        `/admin/youtube?${params}`
-      );
+      const data = await call(`/admin/youtube?${params}`);
 
-      setFound(old =>
-        page
-          ? [...new Map(
-              [...old, ...data.items].map(v => [v.id, v])
-            ).values()]
-          : data.items
+      setFound(old => page
+        ? [...new Map(
+            [...old,...data.items].map(v => [v.id,v])
+          ).values()]
+        : data.items
       );
 
       setNext(data.next);
@@ -234,11 +253,10 @@ export default function Admin({ user }) {
 
   const sources = [...new Map(
     found.map(v => [
-      v.channel_id,
-      {
-        id: v.channel_id,
-        name: v.channel_name || v.channel,
-        icon: v.channel_icon
+      v.channel_id,{
+        id:v.channel_id,
+        name:v.channel_name || v.channel,
+        icon:v.channel_icon
       }
     ])
   ).values()];
@@ -253,15 +271,15 @@ export default function Admin({ user }) {
       .map(v => ({
         ...v,
         genre,
-        collection_ids: assign,
-        video_url: `https://youtu.be/${v.id}`
+        collection_ids:assign,
+        video_url:`https://youtu.be/${v.id}`
       }));
 
-    const data = await call(
-      '/movies',
-      'POST',
-      { movies: list }
-    );
+    if (list.length > 100) {
+      throw new Error('Import no more than 100 movies at once.');
+    }
+
+    const data = await call('/movies','POST',{movies:list});
 
     setPicks([]);
     await load();
@@ -270,9 +288,13 @@ export default function Admin({ user }) {
   });
 
   const bulkAssign = run(async () => {
-    await call('/admin/assign', 'POST', {
-      movie_ids: selected,
-      collection_ids: bulkCollections
+    if (selected.length > 500) {
+      throw new Error('Select no more than 500 movies at once.');
+    }
+
+    await call('/admin/assign','POST',{
+      movie_ids:selected,
+      collection_ids:bulkCollections
     });
 
     await load();
@@ -282,13 +304,13 @@ export default function Admin({ user }) {
   });
 
   const deleteMovies = run(async () => {
+    if (!manager) throw new Error('Access denied.');
+
     if (!confirm(`Delete ${selected.length} movies?`)) {
       return 'Cancelled';
     }
 
-    await call('/movies/delete', 'POST', {
-      ids: selected
-    });
+    await call('/movies/delete','POST',{ids:selected});
 
     setSelected([]);
     await load();
@@ -300,16 +322,15 @@ export default function Admin({ user }) {
     const cast_members = (edit.castText || '')
       .split('\n')
       .map(line => {
-        const [name, role, image] =
+        const [name,role,image] =
           line.split('|').map(s => s.trim());
 
-        return { name, role, image };
+        return {name,role,image};
       })
       .filter(p => p.name);
 
-    await call(`/movies/${edit.id}`, 'PUT', {
-      ...edit,
-      cast_members
+    await call(`/movies/${edit.id}`,'PUT',{
+      ...edit,cast_members
     });
 
     setEdit(null);
@@ -320,23 +341,23 @@ export default function Admin({ user }) {
 
   const startEdit = m => setEdit({
     ...m,
-    collection_ids: m.collection_ids || [],
-    castText: (m.cast_members || [])
+    collection_ids:m.collection_ids || [],
+    castText:(Array.isArray(m.cast_members)
+      ? m.cast_members : [])
       .map(p => [
-        p.name,
-        p.role || '',
-        p.image || ''
+        p.name,p.role || '',p.image || ''
       ].join(' | '))
       .join('\n')
   });
 
-  const toggle = (id, list, set) =>
+  const toggle = (id,list,set) =>
     set(list.includes(id)
       ? list.filter(x => x !== id)
-      : [...list, id]);
+      : [...list,id]);
 
   const shown = movies.filter(m =>
-    m.title.toLowerCase().includes(filter.toLowerCase()) &&
+    String(m.title || '').toLowerCase()
+      .includes(filter.toLowerCase()) &&
     (
       !movieCollection ||
       (m.collection_ids || []).includes(Number(movieCollection))
@@ -344,37 +365,34 @@ export default function Admin({ user }) {
   );
 
   const field = key => ({
-    value: edit[key] ?? '',
-    onChange: e => setEdit({
-      ...edit,
-      [key]: e.target.value
-    })
+    value:edit[key] ?? '',
+    onChange:e => setEdit(old => ({
+      ...old,[key]:e.target.value
+    }))
   });
 
   const overview = analytics?.overview || {};
 
   const metrics = [
-    ['Visitor sessions', overview.sessions],
-    ['Daily IP identifiers', overview.visitor_days],
-    ['Page views', overview.page_views],
-    ['Movie clicks', overview.clicks],
-    ['Playback starts', overview.starts],
-    ['30-second watches', overview.watches],
-    ['Watch hours', Math.round(Number(overview.seconds || 0) / 3600)],
-    ['Registered users', overview.users],
-    ['Pending requests', overview.requests]
+    ['Visitor sessions',overview.sessions],
+    ['Daily IP identifiers',overview.visitor_days],
+    ['Page views',overview.page_views],
+    ['Movie clicks',overview.clicks],
+    ['Playback starts',overview.starts],
+    ['30-second watches',overview.watches],
+    ['Watch hours',(Number(overview.seconds || 0)/3600).toFixed(1)],
+    ['Registered users',overview.users],
+    ['Pending requests',overview.requests]
   ];
 
-  const tabs = [
-    'Overview',
-    'Movies',
-    'Import Movies',
-    'Collections',
-    'Analytics',
-    'Users',
-    'Requests',
-    'SEO'
-  ];
+  if (!tabs.length) {
+    return (
+      <div className="loading">
+        You do not have administrator privileges.
+        <a href="/?browse">Return to movies</a>
+      </div>
+    );
+  }
 
   return (
     <div className="dash">
@@ -384,7 +402,11 @@ export default function Admin({ user }) {
           NOLLYMOVIES
         </a>
 
-        <small>Administration</small>
+        <small>
+          {role === 'superadmin'
+            ? 'Super Administrator'
+            : role.charAt(0).toUpperCase()+role.slice(1)}
+        </small>
 
         {tabs.map(t => (
           <button
@@ -410,31 +432,18 @@ export default function Admin({ user }) {
       </aside>
 
       <main className="dash-main">
+
         <div className="dash-heading">
           <div>
             <small>Management console</small>
             <h1>{tab}</h1>
+            <small>Welcome, {user?.name}</small>
           </div>
 
           <button
             className="btn"
-            onClick={run(async () => {
-              await load();
-
-              if (tab === 'Overview' || tab === 'Analytics') {
-                await loadAnalytics();
-              }
-
-              if (tab === 'Users') {
-                setUsers(await call('/admin/users'));
-              }
-
-              if (tab === 'Requests') {
-                setRequests(await call('/admin/requests'));
-              }
-
-              return 'Refreshed';
-            })}
+            disabled={busy}
+            onClick={refresh}
           >
             Refresh
           </button>
@@ -442,7 +451,7 @@ export default function Admin({ user }) {
 
         {msg && <div className="dash-message">{msg}</div>}
 
-        {(tab === 'Overview' || tab === 'Analytics') && (
+        {manager && ['Overview','Analytics'].includes(tab) && (
           <>
             <div className="dash-toolbar">
               <select
@@ -457,18 +466,16 @@ export default function Admin({ user }) {
 
               <button
                 className="btn"
-                onClick={() => downloadCSV(
-                  analytics?.movies || []
-                )}
+                onClick={() => downloadCSV(analytics?.movies || [])}
               >
                 Export movie analytics
               </button>
             </div>
 
             <div className="dash-metrics">
-              {metrics.map(([label, value], i) => (
+              {metrics.map(([label,value],i) => (
                 <div className="dash-metric" key={label}>
-                  <span className={'dash-dot dot-' + i} />
+                  <span className={'dash-dot dot-'+i}/>
                   <small>{label}</small>
                   <strong>{number(value)}</strong>
                 </div>
@@ -481,9 +488,8 @@ export default function Admin({ user }) {
               <div className="dash-chart">
                 {(analytics?.daily || []).map(d => {
                   const max = Math.max(
-                    1,
-                    ...analytics.daily.map(x =>
-                      Math.max(x.clicks, x.starts, x.watches)
+                    1,...analytics.daily.map(x =>
+                      Math.max(x.clicks,x.starts,x.watches)
                     )
                   );
 
@@ -492,23 +498,15 @@ export default function Admin({ user }) {
                       <div className="dash-bars">
                         <i
                           title={`${d.clicks} clicks`}
-                          style={{
-                            height: `${d.clicks / max * 100}%`
-                          }}
+                          style={{height:`${d.clicks/max*100}%`}}
                         />
-
                         <i
                           title={`${d.starts} starts`}
-                          style={{
-                            height: `${d.starts / max * 100}%`
-                          }}
+                          style={{height:`${d.starts/max*100}%`}}
                         />
-
                         <i
                           title={`${d.watches} watches`}
-                          style={{
-                            height: `${d.watches / max * 100}%`
-                          }}
+                          style={{height:`${d.watches/max*100}%`}}
                         />
                       </div>
 
@@ -530,12 +528,12 @@ export default function Admin({ user }) {
               <Table
                 rows={analytics?.movies || []}
                 columns={[
-                  ['Movie', r => r.title],
-                  ['Clicks', r => number(r.clicks)],
-                  ['Starts', r => number(r.starts)],
-                  ['Watches', r => number(r.watches)],
-                  ['No-play sessions', r => number(r.click_without_play)],
-                  ['Watch minutes', r => number(Math.round(r.seconds / 60))]
+                  ['Movie',r => r.title],
+                  ['Clicks',r => number(r.clicks)],
+                  ['Starts',r => number(r.starts)],
+                  ['Watches',r => number(r.watches)],
+                  ['No-play sessions',r => number(r.click_without_play)],
+                  ['Watch minutes',r => number(Math.round(r.seconds/60))]
                 ]}
               />
             </div>
@@ -547,9 +545,9 @@ export default function Admin({ user }) {
                 <Table
                   rows={analytics?.countries || []}
                   columns={[
-                    ['Country', r => r.country],
-                    ['City', r => r.city || 'Unknown'],
-                    ['Sessions', r => number(r.sessions)]
+                    ['Country',r => r.country],
+                    ['City',r => r.city || 'Unknown'],
+                    ['Sessions',r => number(r.sessions)]
                   ]}
                 />
               </div>
@@ -560,8 +558,8 @@ export default function Admin({ user }) {
                 <Table
                   rows={analytics?.devices || []}
                   columns={[
-                    ['Device', r => r.device],
-                    ['Sessions', r => number(r.sessions)]
+                    ['Device',r => r.device],
+                    ['Sessions',r => number(r.sessions)]
                   ]}
                 />
 
@@ -570,8 +568,8 @@ export default function Admin({ user }) {
                 <Table
                   rows={analytics?.browsers || []}
                   columns={[
-                    ['Browser', r => r.browser],
-                    ['Sessions', r => number(r.sessions)]
+                    ['Browser',r => r.browser],
+                    ['Sessions',r => number(r.sessions)]
                   ]}
                 />
               </div>
@@ -579,7 +577,6 @@ export default function Admin({ user }) {
 
             <p className="dash-muted">
               Analytics are consent-based estimates.
-              User totals include all registered accounts.
               IP-derived locations are approximate.
             </p>
           </>
@@ -590,42 +587,39 @@ export default function Admin({ user }) {
             <div className="dash-panel">
               <h2>Find YouTube movies</h2>
 
-              <form
-                className="dash-toolbar"
-                onSubmit={search()}
-              >
+              <form className="dash-toolbar" onSubmit={search()}>
                 <input
                   value={q}
                   onChange={e => setQ(e.target.value)}
                   placeholder="Search movie titles or actors"
                 />
 
-                <button className="btn primary">
+                <button className="btn primary" disabled={busy}>
                   Search videos
                 </button>
               </form>
 
               <h3>Search a specific channel</h3>
 
-              <form
-                className="dash-toolbar"
-                onSubmit={findChannels}
-              >
+              <form className="dash-toolbar" onSubmit={findChannels}>
                 <input
                   value={channelQuery}
                   onChange={e => setChannelQuery(e.target.value)}
                   placeholder="e.g. Ruth Kadiri 247"
                 />
 
-                <button className="btn">Find channels</button>
+                <button className="btn" disabled={busy}>
+                  Find channels
+                </button>
               </form>
 
               <div className="dash-source-list">
                 <button
                   className={!source ? 'active' : ''}
+                  disabled={busy}
                   onClick={() => {
                     setSource('');
-                    search('', '')();
+                    search('','')();
                   }}
                 >
                   All channels
@@ -635,12 +629,13 @@ export default function Admin({ user }) {
                   <button
                     key={c.id}
                     className={source === c.id ? 'active' : ''}
+                    disabled={busy}
                     onClick={() => {
                       setSource(c.id);
-                      search('', c.id)();
+                      search('',c.id)();
                     }}
                   >
-                    {c.icon && <img src={c.icon} alt="" />}
+                    {c.icon && <img src={c.icon} alt=""/>}
                     {c.name}
                   </button>
                 ))}
@@ -671,10 +666,10 @@ export default function Admin({ user }) {
 
                     <button
                       className="btn"
-                      disabled={!sourceFilter}
+                      disabled={!sourceFilter || busy}
                       onClick={() => {
                         setSource(sourceFilter);
-                        search('', sourceFilter)();
+                        search('',sourceFilter)();
                       }}
                     >
                       Search only this channel
@@ -689,10 +684,7 @@ export default function Admin({ user }) {
                       Select all shown
                     </button>
 
-                    <button
-                      className="btn"
-                      onClick={() => setPicks([])}
-                    >
+                    <button className="btn" onClick={() => setPicks([])}>
                       Clear
                     </button>
                   </div>
@@ -703,9 +695,7 @@ export default function Admin({ user }) {
                     value={genre}
                     onChange={e => setGenre(e.target.value)}
                   >
-                    {GENRES.map(g => (
-                      <option key={g}>{g}</option>
-                    ))}
+                    {GENRES.map(g => <option key={g}>{g}</option>)}
                   </select>
 
                   <h3>Assign collections</h3>
@@ -718,7 +708,7 @@ export default function Admin({ user }) {
 
                   <button
                     className="btn primary"
-                    disabled={!picks.length}
+                    disabled={!picks.length || busy}
                     onClick={importMovies}
                   >
                     Import {picks.length} selected movies
@@ -729,15 +719,13 @@ export default function Admin({ user }) {
                   {visibleResults.map(v => (
                     <div
                       key={v.id}
-                      className={
-                        'dash-movie' +
-                        (picks.includes(v.id) ? ' picked' : '')
-                      }
+                      className={'dash-movie'+
+                        (picks.includes(v.id) ? ' picked' : '')}
                     >
-                      <button
-                        onClick={() => toggle(v.id, picks, setPicks)}
-                      >
-                        <img src={v.poster} alt="" />
+                      <button onClick={() =>
+                        toggle(v.id,picks,setPicks)
+                      }>
+                        <img src={v.poster} alt=""/>
 
                         <span className="dash-select-mark">
                           {picks.includes(v.id) ? '✓' : '+'}
@@ -748,10 +736,10 @@ export default function Admin({ user }) {
 
                       <div className="dash-source">
                         {v.channel_icon && (
-                          <img src={v.channel_icon} alt="" />
+                          <img src={v.channel_icon} alt=""/>
                         )}
 
-                        <small>{v.channel_name}</small>
+                        <small>{v.channel_name || v.channel}</small>
                       </div>
                     </div>
                   ))}
@@ -760,6 +748,7 @@ export default function Admin({ user }) {
                 {next && (
                   <button
                     className="btn"
+                    disabled={busy}
                     onClick={search(next)}
                   >
                     Load more
@@ -784,7 +773,10 @@ export default function Admin({ user }) {
 
                 <select
                   value={movieCollection}
-                  onChange={e => setMovieCollection(e.target.value)}
+                  onChange={e => {
+                    setMovieCollection(e.target.value);
+                    setSelected([]);
+                  }}
                 >
                   <option value="">All collections</option>
 
@@ -821,19 +813,21 @@ export default function Admin({ user }) {
               <div className="dash-toolbar">
                 <button
                   className="btn primary"
-                  disabled={!selected.length || !bulkCollections.length}
+                  disabled={!selected.length || !bulkCollections.length || busy}
                   onClick={bulkAssign}
                 >
                   Assign to {selected.length} movies
                 </button>
 
-                <button
-                  className="btn danger"
-                  disabled={!selected.length}
-                  onClick={deleteMovies}
-                >
-                  Delete {selected.length}
-                </button>
+                {manager && (
+                  <button
+                    className="btn danger"
+                    disabled={!selected.length || busy}
+                    onClick={deleteMovies}
+                  >
+                    Delete {selected.length}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -841,15 +835,13 @@ export default function Admin({ user }) {
               {shown.map(m => (
                 <div
                   key={m.id}
-                  className={
-                    'dash-movie' +
-                    (selected.includes(m.id) ? ' picked' : '')
-                  }
+                  className={'dash-movie'+
+                    (selected.includes(m.id) ? ' picked' : '')}
                 >
                   <button onClick={() =>
-                    toggle(m.id, selected, setSelected)
+                    toggle(m.id,selected,setSelected)
                   }>
-                    <img src={m.poster} alt="" />
+                    <img src={m.poster} alt=""/>
 
                     <span className="dash-select-mark">
                       {selected.includes(m.id) ? '✓' : '+'}
@@ -857,23 +849,18 @@ export default function Admin({ user }) {
                   </button>
 
                   <strong>{m.title}</strong>
-
                   <small>{m.genre} · {m.year}</small>
-
                   <small>{m.channel_name}</small>
 
                   <div className="dash-tags">
-                    {collections
-                      .filter(c => (m.collection_ids || []).includes(c.id))
-                      .map(c => (
-                        <span key={c.id}>{c.name}</span>
-                      ))}
+                    {collections.filter(c =>
+                      (m.collection_ids || []).includes(c.id)
+                    ).map(c => (
+                      <span key={c.id}>{c.name}</span>
+                    ))}
                   </div>
 
-                  <button
-                    className="btn"
-                    onClick={() => startEdit(m)}
-                  >
+                  <button className="btn" onClick={() => startEdit(m)}>
                     Edit movie
                   </button>
                 </div>
@@ -889,8 +876,8 @@ export default function Admin({ user }) {
             <form
               className="dash-toolbar"
               onSubmit={run(async () => {
-                await call('/admin/collections', 'POST', {
-                  name: newCollection
+                await call('/admin/collections','POST',{
+                  name:newCollection
                 });
 
                 setNewCollection('');
@@ -900,13 +887,13 @@ export default function Admin({ user }) {
               })}
             >
               <input
+                required
                 value={newCollection}
                 onChange={e => setNewCollection(e.target.value)}
                 placeholder="New collection name"
-                required
               />
 
-              <button className="btn primary">
+              <button className="btn primary" disabled={busy}>
                 Create collection
               </button>
             </form>
@@ -914,10 +901,10 @@ export default function Admin({ user }) {
             <Table
               rows={collections}
               columns={[
-                ['Collection', c => c.name],
-                ['Movies', c => c.movie_count],
-                ['Visible', c => c.is_visible ? 'Yes' : 'No'],
-                ['Action', c => (
+                ['Collection',c => c.name],
+                ['Movies',c => c.movie_count],
+                ['Visible',c => c.is_visible ? 'Yes' : 'No'],
+                ['Action',c => (
                   <div className="dash-toolbar">
                     <button
                       className="btn"
@@ -928,15 +915,14 @@ export default function Admin({ user }) {
 
                     <button
                       className="btn danger"
-                      disabled={c.slug === 'chidi-dike'}
+                      disabled={c.slug === 'chidi-dike' || busy}
                       onClick={run(async () => {
-                        if (!confirm(
-                          'Delete collection? Movies will remain.'
-                        )) return 'Cancelled';
+                        if (!confirm('Delete collection? Movies will remain.')) {
+                          return 'Cancelled';
+                        }
 
                         await call(
-                          `/admin/collections/${c.id}`,
-                          'DELETE'
+                          `/admin/collections/${c.id}`,'DELETE'
                         );
 
                         await load();
@@ -953,101 +939,38 @@ export default function Admin({ user }) {
           </div>
         )}
 
-        {tab === 'Users' && (
-          <div className="dash-panel">
-            <h2>Registered users</h2>
-
-            <Table
-              rows={users}
-              columns={[
-                ['Name', u => u.name],
-                ['Email', u => u.email],
-                ['Registered', u => date(u.created_at)],
-                ['Last sign-in/session check', u => date(u.last_active_at)],
-                ['Google linked', u => u.google_linked ? 'Yes' : 'No']
-              ]}
-            />
-          </div>
+        {manager && tab === 'Users' && (
+          <UsersPanel key={panelVersion} user={user}/>
         )}
 
-        {tab === 'Requests' && (
-          <div className="dash-panel">
-            <h2>Movie requests</h2>
-
-            <Table
-              rows={requests}
-              columns={[
-                ['Movie', r => r.movie_title],
-                ['Requested by', r => r.requester || 'Unknown'],
-                ['Actors', r => r.actors],
-                ['Message', r => r.message],
-                ['Link', r => r.youtube_url && (
-                  <a
-                    href={r.youtube_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open source
-                  </a>
-                )],
-                ['Status', r => (
-                  <select
-                    value={r.status}
-                    onChange={run(async e => {
-                      await call(
-                        `/admin/requests/${r.id}`,
-                        'PUT',
-                        {
-                          status: e.target.value,
-                          admin_note: r.admin_note
-                        }
-                      );
-
-                      setRequests(await call('/admin/requests'));
-
-                      return 'Request updated';
-                    })}
-                  >
-                    {[
-                      'pending',
-                      'approved',
-                      'fulfilled',
-                      'rejected'
-                    ].map(s => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                )]
-              ]}
-            />
-          </div>
+        {(manager || moderator) && tab === 'Requests' && (
+          <RequestsPanel key={panelVersion}/>
         )}
 
         {tab === 'SEO' && (
           <form
             className="dash-panel dash-form"
             onSubmit={run(async () => {
-              await call('/admin/settings', 'PUT', settings);
+              await call('/admin/settings','PUT',settings);
               return 'Website SEO saved';
             })}
           >
             <h2>Homepage SEO</h2>
 
             {[
-              ['site_name', 'Website name'],
-              ['seo_title', 'Search engine title'],
-              ['seo_description', 'Meta description'],
-              ['seo_keywords', 'Keywords'],
-              ['seo_image', 'Social sharing image URL']
-            ].map(([key, label]) => (
+              ['site_name','Website name'],
+              ['seo_title','Search engine title'],
+              ['seo_description','Meta description'],
+              ['seo_keywords','Keywords'],
+              ['seo_image','Social sharing image URL']
+            ].map(([key,label]) => (
               <label key={key}>
                 {label}
 
                 <input
                   value={settings[key] || ''}
                   onChange={e => setSettings({
-                    ...settings,
-                    [key]: e.target.value
+                    ...settings,[key]:e.target.value
                   })}
                 />
               </label>
@@ -1055,17 +978,12 @@ export default function Admin({ user }) {
 
             <div className="dash-seo-preview">
               <small>Search preview</small>
-
               <h3>{settings.seo_title}</h3>
-
-              <small>
-                nollywood-vault-client.vercel.app
-              </small>
-
+              <small>nollywood-vault-client.vercel.app</small>
               <p>{settings.seo_description}</p>
             </div>
 
-            <button className="btn primary">
+            <button className="btn primary" disabled={busy}>
               Save website settings
             </button>
 
@@ -1086,15 +1004,15 @@ export default function Admin({ user }) {
 
             <label>
               Title
-              <input required {...field('title')} />
+              <input required {...field('title')}/>
             </label>
 
             <label>
               Genre
+
               <select {...field('genre')}>
                 {[...new Set([
-                  ...GENRES,
-                  edit.genre
+                  ...GENRES,edit.genre
                 ].filter(Boolean))].map(g => (
                   <option key={g}>{g}</option>
                 ))}
@@ -1103,7 +1021,7 @@ export default function Admin({ user }) {
 
             <label>
               Release year
-              <input type="number" {...field('year')} />
+              <input type="number" {...field('year')}/>
             </label>
 
             <h3>Collections</h3>
@@ -1112,43 +1030,44 @@ export default function Admin({ user }) {
               collections={collections}
               value={edit.collection_ids}
               onChange={ids => setEdit({
-                ...edit,
-                collection_ids: ids
+                ...edit,collection_ids:ids
               })}
             />
 
             {[
-              ['poster', 'Poster image URL'],
-              ['backdrop', 'Cinematic backdrop URL'],
-              ['synopsis', 'Original description'],
-              ['curated_synopsis', 'Verified plot synopsis'],
-              ['castText', 'Cast: name | character | image URL']
-            ].map(([key, label]) => (
+              ['poster','Poster image URL'],
+              ['backdrop','Cinematic backdrop URL'],
+              ['synopsis','Original description'],
+              ['curated_synopsis','Verified plot synopsis'],
+              ['castText','Cast: name | character | image URL']
+            ].map(([key,label]) => (
               <label key={key}>
                 {label}
 
                 {['synopsis','curated_synopsis','castText'].includes(key)
-                  ? <textarea rows="4" {...field(key)} />
-                  : <input {...field(key)} />}
+                  ? <textarea rows="4" {...field(key)}/>
+                  : <input {...field(key)}/>}
               </label>
             ))}
 
             <h3>Movie SEO</h3>
 
             {[
-              ['seo_title', 'SEO title'],
-              ['seo_description', 'Meta description'],
-              ['seo_keywords', 'Keywords'],
-              ['seo_image', 'Social sharing image URL']
-            ].map(([key, label]) => (
+              ['seo_title','SEO title'],
+              ['seo_description','Meta description'],
+              ['seo_keywords','Keywords'],
+              ['seo_image','Social sharing image URL']
+            ].map(([key,label]) => (
               <label key={key}>
                 {label}
-                <input {...field(key)} />
+                <input {...field(key)}/>
               </label>
             ))}
 
             <div className="dash-toolbar">
-              <button className="btn primary">Save movie</button>
+              <button className="btn primary" disabled={busy}>
+                Save movie
+              </button>
 
               <button
                 type="button"
@@ -1169,8 +1088,7 @@ export default function Admin({ user }) {
             onSubmit={run(async () => {
               await call(
                 `/admin/collections/${editCollection.id}`,
-                'PUT',
-                editCollection
+                'PUT',editCollection
               );
 
               setEditCollection(null);
@@ -1183,47 +1101,47 @@ export default function Admin({ user }) {
 
             <label>
               Name
+
               <input
                 required
                 value={editCollection.name}
                 onChange={e => setEditCollection({
-                  ...editCollection,
-                  name: e.target.value
+                  ...editCollection,name:e.target.value
                 })}
               />
             </label>
 
             <label>
               Image URL
+
               <input
                 value={editCollection.image_url || ''}
                 onChange={e => setEditCollection({
-                  ...editCollection,
-                  image_url: e.target.value
+                  ...editCollection,image_url:e.target.value
                 })}
               />
             </label>
 
             <label>
               Heading colour
+
               <input
                 type="color"
                 value={editCollection.accent_color || '#ff9d21'}
                 onChange={e => setEditCollection({
-                  ...editCollection,
-                  accent_color: e.target.value
+                  ...editCollection,accent_color:e.target.value
                 })}
               />
             </label>
 
             <label>
               Display order
+
               <input
                 type="number"
                 value={editCollection.sort_order || 0}
                 onChange={e => setEditCollection({
-                  ...editCollection,
-                  sort_order: e.target.value
+                  ...editCollection,sort_order:e.target.value
                 })}
               />
             </label>
@@ -1233,14 +1151,15 @@ export default function Admin({ user }) {
                 type="checkbox"
                 checked={editCollection.is_visible}
                 onChange={e => setEditCollection({
-                  ...editCollection,
-                  is_visible: e.target.checked
+                  ...editCollection,is_visible:e.target.checked
                 })}
               />
               {' '}Visible on website
             </label>
 
-            <button className="btn primary">Save collection</button>
+            <button className="btn primary" disabled={busy}>
+              Save collection
+            </button>
 
             <button
               type="button"
